@@ -1,0 +1,66 @@
+name: Deploy isolated Minglos staging
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: staging
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Require staging configuration
+        env:
+          STAGING_API: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          test -n "$STAGING_API"
+          test -n "$STAGING_KEY"
+          case "$STAGING_API" in *eqzwolwhecotwiphmjrd*) exit 1;; esac
+      - run: npm ci --no-fund
+        working-directory: web
+      - run: npm run typecheck
+        working-directory: web
+      - run: npm run test:unit
+        working-directory: web
+      - name: Build staging only
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: npm run build
+      - name: Verify staging export
+        run: |
+          test -s web/out/index.html
+          test -s web/out/admin/index.html
+          test -s web/out/host/index.html
+          grep -q 'STAGING' web/out/index.html
+          grep -q 'Disallow: /' web/out/robots.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
