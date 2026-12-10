@@ -1,0 +1,32 @@
+name: Verify Santa and Swipe staging fixes
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-database
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 2d209399e59d0d6a5a85800e9a1d5c8985b75405
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - run: node web/scripts/staging-santa-swipe-verify.mjs
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
