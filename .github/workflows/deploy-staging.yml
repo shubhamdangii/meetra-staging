@@ -1,6 +1,11 @@
 name: Deploy isolated Minglos staging
 on:
   workflow_dispatch:
+    inputs:
+      audit_only:
+        description: Build and test locally without publishing Pages again
+        type: boolean
+        default: false
 permissions:
   contents: read
   pages: write
@@ -56,6 +61,7 @@ jobs:
         with:
           path: web/out
   deploy:
+    if: ${{ !inputs.audit_only }}
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -65,7 +71,8 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
   link-audit:
-    needs: deploy
+    needs: [build, deploy]
+    if: ${{ always() && needs.build.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -83,7 +90,20 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      - run: node web/scripts/staging-link-audit.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/pages
+      - name: Test the exact built staging export locally
+        run: |
+          mkdir -p web/out
+          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C web/out
+          QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
+          node web/scripts/staging-link-audit.mjs
         env:
+          STAGING_LINK_AUDIT_LOCAL: "1"
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
