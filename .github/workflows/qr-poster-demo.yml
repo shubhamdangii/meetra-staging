@@ -1,0 +1,68 @@
+name: Prepare staging QR poster demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-database
+  cancel-in-progress: false
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 08a67f682e0bd2fb748f2608d22da61acde2909f
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: npx playwright install chromium
+        working-directory: web
+      - name: Prepare practice event and verify poster
+        working-directory: web
+        env:
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createClient} from '@supabase/supabase-js';
+          import {chromium} from '@playwright/test';
+          import sharp from 'sharp';
+          import jsQR from 'jsqr';
+          const ref='xzpujadspyhrtassekkd',url='https://'+ref+'.supabase.co',base='https://shubhamdangii.github.io/meetra-staging/';
+          const key=process.env.STAGING_SUPABASE_ANON_KEY,pw=process.env.STAGING_QA_PASSWORD;
+          assert.equal(process.env.STAGING_SUPABASE_URL,url);assert.ok(key?.startsWith('sb_publishable_')&&pw);
+          function unwrap({data,error}){if(error)throw Error(error.code+' '+error.message);return data}
+          const rpc=async(c,n,p={})=>unwrap(await c.rpc(n,p));
+          const one=x=>Array.isArray(x)?x[0]:x;
+          async function login(slug){const c=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});assert.ok(unwrap(await c.auth.signInWithPassword({email:slug+'@example.invalid',password:pw})).session);return c}
+          const [host,admin,u1,u2,u3,other]=await Promise.all(['qa-host','qa-admin1','qa-user','qa-user2','qa-user3','qa-host2'].map(login));
+          assert.ok(await rpc(host,'my_host'));assert.ok(one(await rpc(admin,'my_team_access')).is_super);
+          for(const c of [u1,u2,u3])assert.equal(await rpc(c,'my_host'),null);
+          console.log('PASS synthetic accounts');
+          const title='Staging practice · Chai & Board Games · QR Poster '+process.env.GITHUB_RUN_ID.slice(-5);
+          const own=await rpc(host,'host_my_events');const existing=own.find(e=>e.title===title);
+          let start;for(let d=3;d<30;d++){const c=new Date(Date.now()+d*86400000);c.setUTCHours(13,30,0,0);if(!own.some(e=>['approved','pending'].includes(e.status)&&Date.parse(e.starts_at)<c.getTime()+7200000&&Date.parse(e.ends_at)>c.getTime())){start=c;break}}
+          assert.ok(start);const end=new Date(start.getTime()+7200000);
+          const payload={title,category:'games',event_type:'board-games-chai',area:'Sargasan, Gandhinagar',starts_at:start.toISOString(),ends_at:end.toISOString(),booking_closes_at:new Date(start.getTime()-3600000).toISOString(),price:0,price_type:'free',seats:8,emoji:'🎲',blurb:'Staging practice only — not a real meetup. Meet new friends over chai, friendly board games and icebreakers. For registration and poster testing.',steps:['Welcome and icebreaker','Board game rounds','Chai and conversations'],tags:['Staging','Board games','Come solo'],audience:'mixed',address:'Synthetic staging venue — not a real address',meeting_point:'Practice check-in desk',landmark:'Staging only'};
+          const id=existing?.id??await rpc(host,'host_save_event_draft',{p_id:null,p_payload:payload});
+          let e=(await rpc(host,'host_my_events')).find(x=>x.id===id);assert.ok(e);console.log('PASS host created '+title+' id='+id);
+          if(e.status==='draft')console.log('PASS host submitted '+await rpc(host,'host_submit_event',{p_id:id,p_note:'Staging poster demo only'}));
+          e=(await rpc(host,'host_my_events')).find(x=>x.id===id);
+          if(e.status==='pending'){const req=await rpc(admin,'admin_approvals_page',{p_status:'pending',p_kind:'event',p_query:title,p_page:1,p_focus:null});const row=req.items.find(x=>x.target_id===id);assert.ok(row);await rpc(admin,'admin_decide_request',{p_id:row.id,p_approve:true,p_remark:'Isolated staging demo only'})}
+          e=(await rpc(host,'host_my_events')).find(x=>x.id===id);assert.equal(e.status,'approved');assert.equal(e.display_status,'active');console.log('PASS admin published '+e.plan_ref);
+          const rows=[];for(const c of [u1,u2,u3]){const prior=unwrap(await c.from('plan_requests').select('id,status,party_size').eq('plan_ref',e.plan_ref));const r=prior[0]??unwrap(await c.from('plan_requests').insert({plan_ref:e.plan_ref,party_size:1,icebreaker:'Q: Why join?\nA: Practice event registration',status:'pending'}).select('id,status,party_size').single());assert.ok(['pending','approved'].includes(r.status));rows.push(r);console.log('PASS member request '+r.id)}
+          const seen=await rpc(host,'host_seat_requests',{p_plan_ref:e.plan_ref});assert.ok(rows.every(r=>seen.some(x=>x.request_id===r.id)));const denied=await other.rpc('host_seat_requests',{p_plan_ref:e.plan_ref});assert.ok(denied.error||!denied.data?.length);
+          for(const r of rows){if(r.status==='pending')assert.equal(one(await rpc(host,'review_event_seat_request',{p_id:r.id,p_ref:e.plan_ref,p_expected_status:'pending',p_party_size:1,p_decision:'approved'})).outcome,'approved');console.log('PASS host approval '+r.id)}
+          const updated=(await rpc(host,'host_my_events')).find(x=>x.id===id);assert.equal(updated.confirmed,3);assert.equal(updated.pending,0);console.log('RESULT EVENT '+JSON.stringify({title,ref:e.plan_ref,start:e.starts_at,end:e.ends_at,seats:updated.seats,confirmed:updated.confirmed,pending:updated.pending,host:'qa-host@example.invalid'}));
+          const browser=await chromium.launch({headless:true});try{const ctx=await browser.newContext({viewport:{width:1366,height:900},acceptDownloads:true,serviceWorkers:'block'});await ctx.route('**/*',r=>{const u=new URL(r.request().url());return u.hostname.endsWith('.supabase.co')&&u.origin!==url?r.abort():r.continue()});const page=await ctx.newPage();await page.goto(base+'login/',{waitUntil:'domcontentloaded'});await page.locator('#em').fill('qa-host@example.invalid');await page.locator('#pw').fill(pw);await page.getByRole('button',{name:/^Log in/}).last().click();await page.waitForFunction(k=>{try{return !!JSON.parse(localStorage.getItem(k)||'null')?.access_token}catch{return false}},'sb-'+ref+'-auth-token',{timeout:25000});await page.goto(base+'host/',{waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'My events',exact:true}).click({timeout:25000});await page.getByRole('textbox',{name:'Search my events'}).fill(title);const article=page.locator('article.hd-ev').filter({hasText:title});await article.waitFor({timeout:20000});assert.ok((await article.innerText()).includes('3/8'));await article.getByRole('button',{name:'Generate registration QR & poster'}).click({timeout:20000});const preview=article.getByRole('img',{name:'Registration poster for '+title});await preview.waitFor();await preview.evaluate(img=>img.decode());assert.equal(await preview.evaluate(img=>img.naturalWidth),2480);
+          for(const name of ['Download HD PNG','Print-ready SVG','QR only (SVG)']){const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),article.getByRole('button',{name,exact:true}).click()]);const img=sharp(await download.path());const m=await img.metadata();if(name==='Download HD PNG')assert.deepEqual([m.width,m.height],[2480,3508]);const {data,info}=await img.resize(name==='QR only (SVG)'?500:1240).ensureAlpha().raw().toBuffer({resolveWithObject:true});assert.equal(jsQR(new Uint8ClampedArray(data),info.width,info.height)?.data,base+'event/?id='+encodeURIComponent(e.plan_ref));console.log('PASS '+name+' downloaded and QR decoded')}
+          await page.goto(base+'event/?id='+encodeURIComponent(e.plan_ref),{waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:title,exact:true}).waitFor({timeout:20000});assert.equal(await page.getByRole('button',{name:'Generate registration QR & poster'}).count(),0);console.log('PASS public event opens, generator hidden');}finally{await browser.close()};console.log('DEMO COMPLETE');
+          JS
