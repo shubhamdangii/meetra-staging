@@ -6,6 +6,9 @@ on:
         description: Build and test locally without publishing Pages again
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths: [".github/workflows/deploy-staging.yml"]
 permissions:
   contents: read
   pages: write
@@ -61,7 +64,7 @@ jobs:
         with:
           path: web/out
   deploy:
-    if: ${{ !inputs.audit_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.audit_only }}
     needs: build
     runs-on: ubuntu-latest
     environment:
