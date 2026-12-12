@@ -48,6 +48,8 @@ jobs:
         working-directory: web
         env:
           NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
