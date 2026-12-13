@@ -19,15 +19,20 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
           ref: staging
           persist-credentials: false
+      - name: Record exact staging source
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Require staging configuration
@@ -44,6 +49,16 @@ jobs:
         working-directory: web
       - run: npm run test:unit
         working-directory: web
+      - name: Download official Supabase CA
+        if: ${{ github.event_name == 'push' || !inputs.audit_only }}
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Apply and smoke test isolated search analytics
+        if: ${{ github.event_name == 'push' || !inputs.audit_only }}
+        run: node web/scripts/staging-search-analytics-migrate.mjs
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
       - name: Build staging only
         working-directory: web
         env:
@@ -62,11 +77,12 @@ jobs:
           test -s web/out/host/index.html
           grep -q 'STAGING' web/out/index.html
           grep -q 'Disallow: /' web/out/robots.txt
+          node web/scripts/search-export-audit.mjs web/out staging
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.audit_only }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.audit_only) }}
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -86,11 +102,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: staging
+          ref: ${{ needs.build.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.24.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: web
       - run: npx playwright install --with-deps chromium
