@@ -1,6 +1,11 @@
 name: Live staging end-to-end audit
 on:
   workflow_dispatch:
+    inputs:
+      capacity_navigation_only:
+        description: Retest only current host and admin capacity navigation on deployed staging
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -14,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 4c890dd18a8bd97e23c69d05bfd520329a495d04
+          ref: f0dc6465822a468312c80a0f366f2dfd9a443440
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -26,6 +31,7 @@ jobs:
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
       - name: Run isolated staging regression and require passing checks
+        if: ${{ !inputs.capacity_navigation_only }}
         run: |
           set -o pipefail
           node web/scripts/staging-e2e-audit.mjs | tee "$RUNNER_TEMP/staging-audit.log"
@@ -37,3 +43,10 @@ jobs:
           STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      - name: Retest host and admin capacity navigation on deployed staging
+        if: ${{ inputs.capacity_navigation_only }}
+        run: node web/scripts/staging-link-audit.mjs
+        env:
+          STAGING_LINK_AUDIT_FOCUS: capacity
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
