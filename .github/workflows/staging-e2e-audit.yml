@@ -14,18 +14,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 5095245c421a781d3d6071809543210f1bcb33a5
+          ref: 593d7cff1d210de3079aa89f891a26ee7deaa04a
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.24.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: web
-      - run: npx playwright install chromium
+      - run: npx playwright install --with-deps chromium
         working-directory: web
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - run: node web/scripts/staging-e2e-audit.mjs
+      - name: Run isolated staging regression and require passing checks
+        run: |
+          set -o pipefail
+          node web/scripts/staging-e2e-audit.mjs | tee "$RUNNER_TEMP/staging-audit.log"
+          grep -q '^AUDIT SUMMARY ' "$RUNNER_TEMP/staging-audit.log"
+          if grep -Eq '^FAIL |^BLOCKED [|] Audit setup/dependent|^BLOCKED [|] Role UI' "$RUNNER_TEMP/staging-audit.log"; then exit 1; fi
         env:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
           STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
