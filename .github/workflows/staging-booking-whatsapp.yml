@@ -1,0 +1,85 @@
+name: Verify isolated booking WhatsApp database
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: staging
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Apply missing disabled booking WhatsApp migration and verify security
+        working-directory: web
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import pg from 'pg';
+          import assert from 'node:assert/strict';
+          const ref='xzpujadspyhrtassekkd';
+          assert.ok(process.env.STAGING_SUPABASE_URL==='https://'+ref+'.supabase.co','Exact staging endpoint required');
+          assert.ok(process.env.STAGING_DB_PASSWORD,'Staging DB credential required');
+          const db=new pg.Client({host:'aws-1-ap-northeast-1.pooler.supabase.com',port:5432,user:'postgres.'+ref,database:'postgres',password:process.env.STAGING_DB_PASSWORD,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:20000});
+          const q=async(sql,params=[]) => (await db.query(sql,params)).rows;
+          const migration='20261212000000_booking_whatsapp.sql';
+          const tables=['booking_whatsapp_subscriptions','booking_whatsapp_challenges','booking_whatsapp_outbox','booking_whatsapp_receipts'];
+          try {
+            await db.connect();
+            await q('begin');
+            await q("select pg_advisory_xact_lock(hashtext('minglos-staging-booking-whatsapp'))");
+            assert.ok((await q("select to_regclass('staging_provisioning.applied') is not null as present"))[0].present,'Staging ledger required');
+            assert.ok(!(await q("select exists(select 1 from private.app_settings where key='booking_whatsapp_enabled' and value='true') as enabled"))[0].enabled,'Refusing to operate with outbound messaging enabled');
+            const applied=(await q('select 1 from staging_provisioning.applied where name=$1',[migration])).length>0;
+            const objects=await q("select n from unnest($1::text[]) as n where to_regclass('private.'||n) is not null",[tables]);
+            if(objects.length===0 && !applied) {
+              const sql=fs.readFileSync('../supabase/migrations/'+migration,'utf8');
+              assert.ok(!sql.includes('eqzwolwhecotwiphmjrd'),'Production ref forbidden');
+              await q(sql.replace(/^\s*(begin|commit);\s*$/gim,''));
+              await q('insert into staging_provisioning.applied(name) values($1)',[migration]);
+              console.log('PASS | Disabled staging migration applied');
+            } else {
+              assert.equal(objects.length,tables.length,'Partial schema; investigate manually');
+              console.log('PASS | Existing staging migration schema detected; no repeat migration');
+            }
+            assert.equal((await q('select private.booking_whatsapp_enabled() as enabled'))[0].enabled,false,'Outbound gate must be off');
+            for(const name of tables) {
+              assert.ok((await q("select relrowsecurity as enabled from pg_class where oid=to_regclass($1)",['private.'+name]))[0]?.enabled,'RLS required');
+              for(const role of ['anon','authenticated']) assert.equal((await q("select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') as allowed",[role,'private.'+name]))[0].allowed,false,'Private table grant blocked');
+            }
+            for(const fn of ['public.accept_booking_whatsapp(uuid,text,timestamptz)','public.stop_booking_whatsapp_from_phone(text,timestamptz)','public.claim_booking_whatsapp()','public.booking_whatsapp_can_send(bigint,uuid)','public.finish_booking_whatsapp(bigint,uuid,text,text)','public.record_booking_whatsapp_receipt(text,text)']) {
+              for(const role of ['anon','authenticated']) assert.equal((await q("select has_function_privilege($1,$2,'EXECUTE') as allowed",[role,fn]))[0].allowed,false,'Worker RPC private');
+              assert.ok((await q("select has_function_privilege('service_role',$1,'EXECUTE') as allowed",[fn]))[0].allowed,'Worker service-role grant required');
+            }
+            for(const fn of ['public.my_booking_whatsapp()','public.start_booking_whatsapp()','public.stop_booking_whatsapp()']) {
+              assert.equal((await q("select has_function_privilege('anon',$1,'EXECUTE') as allowed",[fn]))[0].allowed,false,'Guest RPC blocked');
+              assert.ok((await q("select has_function_privilege('authenticated',$1,'EXECUTE') as allowed",[fn]))[0].allowed,'Member RPC permitted');
+            }
+            await q('commit');
+            await q("notify pgrst, 'reload schema'");
+            console.log('PASS | RLS, member and service-only RPC permissions, outbound disabled; no messages sent');
+          } catch(error) {
+            await q('rollback').catch(()=>{});
+            console.error('Staging verification failed: '+(error.code||error.name));
+            process.exitCode=1;
+          } finally { await db.end(); }
+          JS
