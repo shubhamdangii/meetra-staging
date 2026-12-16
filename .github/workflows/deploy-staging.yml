@@ -78,6 +78,15 @@ jobs:
           grep -q 'STAGING' web/out/index.html
           grep -q 'Disallow: /' web/out/robots.txt
           node web/scripts/search-export-audit.mjs web/out staging
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Targeted UI UX regression on exact staging build before deployment
+        run: |
+          QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
+          node web/scripts/ui-ux-audit.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out
