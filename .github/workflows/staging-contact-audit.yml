@@ -1,0 +1,31 @@
+name: Staging contact UI retest
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/staging-contact-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  contact-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 4a3f33bf9c5c1b297bbd755544c3ebd5244abd39
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Retest actual and missing-contact UI on published isolated staging
+        run: node web/scripts/staging-link-audit.mjs
+        env:
+          STAGING_LINK_AUDIT_FOCUS: contact
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
