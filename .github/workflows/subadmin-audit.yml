@@ -55,7 +55,7 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
         run: |
           set -euo pipefail
-          cp staging-subadmin-audit.mjs source/web/scripts/run-subadmin-audit.mjs
+          cp staging-subadmin-audit-v2.mjs source/web/scripts/run-subadmin-audit.mjs
           cd source
           QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
           server=$!
