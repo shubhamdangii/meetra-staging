@@ -1,0 +1,105 @@
+name: Isolated admin re-auth, city navigation and host welcome audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-admin-reauth-host-welcome.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-admin-reauth-host-welcome
+  cancel-in-progress: false
+jobs:
+  isolated-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 0466001d2d7be84bf4251060b2c55c1621b1bef4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify isolated staging identity
+        env:
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+        run: test "$STAGING_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+      - run: npm ci --no-fund
+        working-directory: web
+      - name: Unit and isolated database regression
+        working-directory: web
+        run: |
+          npm run typecheck
+          npm run test:unit
+          npm install --prefix /tmp/host-qa @electric-sql/pglite@0.3.15 --no-fund --no-audit
+          PGLITE_MODULE=/tmp/host-qa/node_modules/@electric-sql/pglite/dist/index.js node tests/audit/host-promotion-db.mjs
+          node --test ../email-relay/host-promotion-sender.test.cjs
+      - name: Production-shaped isolated build with mocked backend
+        working-directory: web
+        env:
+          NEXT_PUBLIC_BASE_PATH: ""
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+      - name: Install Chromium and WebKit
+        working-directory: web
+        run: npx playwright install --with-deps chromium webkit
+      - name: Real browser regression, Chromium and WebKit
+        working-directory: web
+        env:
+          PROFILE_FILTER: 'expired admin fresh OTP|recent MFA modal|revoked admin session|city mobile stable five-tab navigation|admin MFA gate|backup authenticator enrollment|compact security activity'
+        run: |
+          CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")" node tests/audit/admin-backup-authenticator-browser.cjs
+          HOST_WEBKIT=1 node tests/audit/admin-backup-authenticator-browser.cjs
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 0466001d2d7be84bf4251060b2c55c1621b1bef4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --no-fund
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Actual isolated staging migration, rollback only
+        working-directory: web
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const ref='xzpujadspyhrtassekkd';
+          assert.equal(process.env.STAGING_SUPABASE_URL,'https://'+ref+'.supabase.co');
+          assert(process.env.STAGING_DB_PASSWORD);
+          const db=new pg.Client({host:'aws-1-ap-northeast-1.pooler.supabase.com',port:5432,user:'postgres.'+ref,database:'postgres',password:process.env.STAGING_DB_PASSWORD,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:20000});
+          const q=async(s,p=[]) => (await db.query(s,p)).rows;
+          const one=async(s,p=[]) => (await q(s,p))[0];
+          const migration=n=>fs.readFileSync('../supabase/migrations/'+n,'utf8').replace(/^begin;$/im,'').replace(/^commit;$/im,'');
+          try {
+            await db.connect();
+            assert((await one("select to_regclass('staging_provisioning.applied') m")).m);
+            await q('begin');
+            await q("set local statement_timeout='30s'; set local lock_timeout='5s'");
+            if(!(await one("select to_regclass('private.host_promotion_outbox') m")).m) {
+              assert((await one("select to_regclass('private.booking_whatsapp_subscriptions') m")).m,'Staging lacks host promotion prerequisites');
+              await q(migration('20261215100000_direct_host_promotion.sql'));
+            }
+            const before=(await one('select count(*)::int n from private.host_promotion_outbox')).n;
+            await q(migration('20261218120000_host_welcome_on_grant.sql'));
+            assert.equal((await one('select count(*)::int n from private.host_promotion_outbox')).n,before);
+            assert((await one("select exists(select 1 from pg_trigger where tgname='host_welcome_email_on_grant' and tgdeferrable and tginitdeferred) ok")).ok);
+            assert.equal((await one("select has_function_privilege('authenticated','private.queue_host_welcome_email()','execute') ok")).ok,false);
+            console.log('PASS: staging migration, deferred dedupe trigger, no backfill, private function not callable');
+          } finally {await q('rollback').catch(()=>{});await db.end();}
+          JS
