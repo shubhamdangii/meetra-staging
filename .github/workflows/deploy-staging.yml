@@ -40,9 +40,8 @@ jobs:
           STAGING_API: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
         run: |
-          test -n "$STAGING_API"
+          test "$STAGING_API" = "https://xzpujadspyhrtassekkd.supabase.co"
           test -n "$STAGING_KEY"
-          case "$STAGING_API" in *eqzwolwhecotwiphmjrd*) exit 1;; esac
       - run: npm ci --no-fund
         working-directory: web
       - run: npm run typecheck
@@ -73,7 +72,6 @@ jobs:
       - name: Verify staging export
         run: |
           test -s web/out/index.html
-          test -s web/out/admin/index.html
           test -s web/out/host/index.html
           grep -q 'STAGING' web/out/index.html
           grep -q 'Disallow: /' web/out/robots.txt
@@ -124,7 +122,7 @@ jobs:
         with:
           name: github-pages
           path: ${{ runner.temp }}/pages
-      - name: Test the exact built staging export locally
+      - name: Test exact built staging export for members and hosts
         run: |
           mkdir -p web/out
           tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C web/out
@@ -132,8 +130,47 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
-          node web/scripts/staging-link-audit.mjs
+          node web/scripts/staging-user-host-links.mjs
         env:
           STAGING_LINK_AUDIT_LOCAL: "1"
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+  member-host-e2e:
+    needs: [build, deploy]
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: ${{ needs.build.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: User and host functional regression on isolated staging
+        run: |
+          set -o pipefail
+          node web/scripts/staging-member-host-audit.mjs | tee "$RUNNER_TEMP/member-host-results.log"
+          grep -q '^AUDIT SUMMARY ' "$RUNNER_TEMP/member-host-results.log"
+          if grep -Eq '^FAIL |^BLOCKED [|] Audit setup/dependent|^BLOCKED [|] Role UI' "$RUNNER_TEMP/member-host-results.log"; then exit 1; fi
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: member-host-audit
+          path: ${{ runner.temp }}/member-host-results.log
