@@ -1,0 +1,92 @@
+name: Isolated city operations browser retest
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/city-operations-browser-retest.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-city-operations-browser-retest
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: b2f1e4c2b094e23375fce617b7a0c495cd7f8890
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 585cf8d699e47d08c9bb511d1233b55c57627e92
+          path: stage-guard
+          persist-credentials: false
+          sparse-checkout: |
+            web/src/lib/config.ts
+            web/src/app/layout.tsx
+          sparse-checkout-cone-mode: false
+      - name: Restore isolated staging environment guard only
+        run: |
+          set -euo pipefail
+          test "$(git hash-object stage-guard/web/src/lib/config.ts)" = "08341e6c224d26f653793a8fe5369806091255c3"
+          test "$(git hash-object stage-guard/web/src/app/layout.tsx)" = "281880d9820654d60becb3ffb1b57311bf9e64ef"
+          test "$(git hash-object source/web/src/lib/config.ts)" = "1a614705b3da74495299f08c93896d0c66ecf3c0"
+          test "$(git hash-object source/web/src/app/layout.tsx)" = "79997ef9d374ee0f88d6c4fa7a3c0c57f37b95eb"
+          cp stage-guard/web/src/lib/config.ts source/web/src/lib/config.ts
+          cp stage-guard/web/src/app/layout.tsx source/web/src/app/layout.tsx
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify isolated environment
+        env:
+          STAGE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+        run: test "$STAGE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+      - run: npm ci --no-fund
+        working-directory: source/web
+      - name: TypeScript and full unit regression suite
+        working-directory: source/web
+        run: npm run typecheck && npm run test:unit
+      - name: Build exact staging source; no deployment
+        working-directory: source/web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
+        run: npm run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: source/web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Actual synthetic City Admin UX browser regression
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: |
+          set -euo pipefail
+          cd source
+          QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
+          node web/scripts/staging-city-operations-browser.mjs | tee "$RUNNER_TEMP/city-operations-browser-retest.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: city-operations-browser-retest
+          path: |
+            ${{ runner.temp }}/city-operations-browser-retest.log
+          if-no-files-found: ignore
