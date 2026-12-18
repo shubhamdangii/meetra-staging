@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 123735f8251546bad66ef4c7b103faba29a370d1
+          ref: 5b5be91ab29d6c1b1648f8f6e9236d64599802a2
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
