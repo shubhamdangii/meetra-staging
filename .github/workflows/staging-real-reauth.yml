@@ -1,0 +1,83 @@
+name: Real staging authenticator expiry audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-real-reauth.yml']
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 50b831de279b887f00fd33934c427840f1dc9669
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --no-fund
+        working-directory: web
+      - run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Real Auth login, expire and re-verify same synthetic session
+        working-directory: web
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          import crypto from 'node:crypto';
+          import assert from 'node:assert/strict';
+          import {createClient} from '@supabase/supabase-js';
+          const ref='xzpujadspyhrtassekkd',url='https://'+ref+'.supabase.co';
+          assert.equal(process.env.STAGING_SUPABASE_URL,url);
+          assert(process.env.STAGING_SUPABASE_ANON_KEY && process.env.STAGING_DB_PASSWORD);
+          const db=new pg.Client({host:'aws-1-ap-northeast-1.pooler.supabase.com',port:5432,user:'postgres.'+ref,database:'postgres',password:process.env.STAGING_DB_PASSWORD,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:20000});
+          const q=async(s,p=[]) => (await db.query(s,p)).rows;
+          const one=async(s,p=[]) => (await q(s,p))[0];
+          const client=createClient(url,process.env.STAGING_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+          const uid=crypto.randomUUID(),email='qa-reauth-'+uid+'@example.invalid',password=crypto.randomBytes(32).toString('base64url');
+          const ok=(r,label)=>{if(r.error)throw Error(label+': '+(r.error.code||'error')+' '+r.error.message);return r.data};
+          const readStatus=async()=>ok(await client.rpc('admin_security_status'),'status')[0];
+          const tokenClaims=async()=>JSON.parse(Buffer.from(ok(await client.auth.getSession(),'session').session.access_token.split('.')[1],'base64url'));
+          const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          const totp=secret=>{const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits='';for(const c of secret.replace(/=/g,'').toUpperCase())bits+=alphabet.indexOf(c).toString(2).padStart(5,'0');const bytes=Buffer.from((bits.match(/.{8}/g)||[]).map(b=>parseInt(b,2)));const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=crypto.createHmac('sha1',bytes).update(counter).digest();return String((h.readUInt32BE(h[h.length-1]&15)&0x7fffffff)%1000000).padStart(6,'0')};
+          let actor,created=false;
+          try {
+            await db.connect();assert((await one("select to_regclass('staging_provisioning.applied') m")).m);
+            assert.equal((await one("select exists(select 1 from private.app_settings where key='subadmin_welcome_email_enabled' and value='true') enabled")).enabled,false,'No real delivery allowed');
+            await q('begin');
+            await q("insert into auth.users(instance_id,id,aud,role,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,confirmation_token,recovery_token,email_change,email_change_token_new) values('00000000-0000-0000-0000-000000000000',$1,'authenticated','authenticated',$2,extensions.crypt($3,extensions.gen_salt('bf')),now(),$4,$5,now(),now(),'','','','')",[uid,email,password,JSON.stringify({provider:'email',providers:['email']}),JSON.stringify({full_name:'Synthetic expiry audit'})]);
+            await q("insert into auth.identities(id,user_id,identity_data,provider,provider_id,last_sign_in_at,created_at,updated_at) values(gen_random_uuid(),$1,$2,'email',$3,now(),now(),now())",[uid,JSON.stringify({sub:uid,email,email_verified:true}),uid]);
+            actor=(await one('select id from public.users where auth_id=$1',[uid])).id;
+            await q("insert into public.city_admins(user_id,city_slug) values($1,'ahmedabad')",[actor]);
+            await q('commit');created=true;
+            ok(await client.auth.signInWithPassword({email,password}),'synthetic login');
+            assert.equal((await readStatus()).unlocked,false);
+            const factor=ok(await client.auth.mfa.enroll({factorType:'totp',friendlyName:'Synthetic test device'}),'enroll');
+            if(Date.now()%30000>25000)await pause(5200);
+            ok(await client.auth.mfa.challengeAndVerify({factorId:factor.id,code:totp(factor.totp.secret)}),'first MFA');
+            assert.equal(ok(await client.rpc('admin_security_unlock'),'first unlock'),true);
+            const initial=await tokenClaims();assert.equal(initial.aal,'aal2');assert.equal((await readStatus()).recent,true);
+            const updated=await q("update private.admin_security_sessions set verified_at=now()-interval '31 minutes' where session_id=$1 and auth_id=$2 returning session_id",[initial.session_id,uid]);assert.equal(updated.length,1);
+            assert.equal((await readStatus()).unlocked,false);
+            console.log('PASS: same synthetic grant expires; protected access locked');
+            await pause(30000-Date.now()%30000+1500);
+            ok(await client.auth.mfa.challengeAndVerify({factorId:factor.id,code:totp(factor.totp.secret)}),'fresh MFA after expiry');
+            let grant=await client.rpc('admin_security_unlock');
+            if(grant.error||!grant.data||!(await readStatus()).recent){ok(await client.auth.refreshSession(),'refresh verified session');grant=await client.rpc('admin_security_unlock');}
+            assert.equal(ok(grant,'renew unlock'),true);
+            const final=await tokenClaims(),status=await readStatus();assert.equal(final.session_id,initial.session_id);assert.equal(status.unlocked,true);assert.equal(status.recent,true);
+            console.log('PASS: fresh real TOTP restores expired admin grant without logout or session replacement');
+          } finally {
+            await q('rollback').catch(()=>{});
+            if(created){await q('delete from public.city_admins where user_id=$1',[actor]);await q('delete from auth.users where id=$1 and email=$2',[uid,email]);assert.equal((await q('select id from auth.users where id=$1',[uid])).length,0);console.log('PASS: synthetic staging account removed');}
+            await db.end();
+          }
+          JS
