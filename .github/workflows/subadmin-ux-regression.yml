@@ -1,0 +1,72 @@
+name: Isolated City Admin UX regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/subadmin-ux-regression.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-subadmin-ux-regression
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 129d8b0b83cd5cb56803bda2cdf944ea4dd2d4db
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify isolated environment
+        env:
+          STAGE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+        run: test "$STAGE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+      - run: npm ci --no-fund
+        working-directory: source/web
+      - name: TypeScript and full unit regression suite
+        working-directory: source/web
+        run: npm run typecheck && npm run test:unit
+      - name: Build exact staging source; no deployment
+        working-directory: source/web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
+        run: npm run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: source/web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Actual synthetic City Admin UX browser regression
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: |
+          set -euo pipefail
+          cd source
+          QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
+          node web/scripts/staging-subadmin-ux.mjs | tee "$RUNNER_TEMP/subadmin-ux-regression.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: subadmin-ux-regression
+          path: ${{ runner.temp }}/subadmin-ux-regression.log
+          if-no-files-found: ignore
