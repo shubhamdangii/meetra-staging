@@ -1,0 +1,46 @@
+name: Isolated Sub Admin welcome audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-subadmin-welcome.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-subadmin-welcome-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 4ee01fd7a8727bd9f898c776fe3caddbd06b347d
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify isolated target
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+        run: test "$STAGING_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+      - run: npm ci --no-fund
+        working-directory: source/web
+      - name: TypeScript and full unit regression suite
+        working-directory: source/web
+        run: npm run typecheck && npm run test:unit
+      - name: Welcome email template and relay (mocked provider)
+        working-directory: source
+        run: node --test email-relay/subadmin-welcome-sender.test.cjs
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Actual isolated staging database audit (rollback only)
+        working-directory: source
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: node web/scripts/staging-subadmin-welcome.mjs
