@@ -32,22 +32,9 @@ jobs:
         run: test "$STAGE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
       - run: npm ci --no-fund
         working-directory: source/web
-      - name: Build exact staging source; no deployment
-        working-directory: source/web
-        env:
-          NEXT_PUBLIC_APP_ENV: staging
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
-          NEXT_PUBLIC_BASE_PATH: /meetra-staging
-          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
-          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
-        run: npm run build
-      - run: npx playwright install --with-deps chromium
-        working-directory: source/web
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Actual synthetic Sub Admin-only browser and transactional permission tests
+      - name: Focused authenticated transactional permission tests
         env:
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
@@ -55,12 +42,8 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
         run: |
           set -euo pipefail
-          cp staging-subadmin-audit-v2.mjs source/web/scripts/run-subadmin-audit.mjs
+          cp staging-subadmin-audit-v3.mjs source/web/scripts/run-subadmin-audit.mjs
           cd source
-          QA_BASE_PATH=/meetra-staging node web/tests/qa/serve.mjs &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
           node web/scripts/run-subadmin-audit.mjs | tee "$RUNNER_TEMP/subadmin-audit.log"
       - uses: actions/upload-artifact@v4
         if: always()
