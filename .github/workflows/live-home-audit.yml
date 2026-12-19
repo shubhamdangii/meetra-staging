@@ -1,0 +1,41 @@
+name: Live Minglos Lighthouse
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/live-home-audit.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Confirm the new live homepage
+        run: |
+          for i in {1..40}; do
+            curl -fsSL https://minglos.in/ -o home.html
+            if grep -q cityshot home.html; then break; fi
+            sleep 10
+          done
+          grep -q cityshot home.html
+      - name: Lighthouse mobile and desktop on the published homepage
+        run: |
+          npm install --prefix "$RUNNER_TEMP/report" --no-fund --no-audit --ignore-scripts lighthouse@13.9.1
+          run=0
+          for device in mobile desktop mobile desktop mobile desktop; do
+            run=$((run+1))
+            preset=''
+            if [ "$device" = desktop ]; then preset=--preset=desktop; fi
+            "$RUNNER_TEMP/report/node_modules/.bin/lighthouse" https://minglos.in/ $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/$device-$run.json"
+            node -e 'const r=require(process.argv[1]);console.log("DIAG",JSON.stringify({lcp:r.audits["lcp-breakdown-insight"]?.details?.items?.[1]?.snippet,tasks:r.audits["long-tasks"]?.details?.items?.slice(0,5).map(x=>[x.url?.split("/").pop(),Math.round(x.duration)]),cpu:r.audits["mainthread-work-breakdown"]?.details?.items?.slice(0,4).map(x=>[x.group,Math.round(x.duration)])}));console.log("SCORES",r.configSettings.formFactor,Object.values(r.categories).map(c=>[c.id,c.score]),["first-contentful-paint","largest-contentful-paint","total-blocking-time","cumulative-layout-shift","speed-index"].map(k=>r.audits[k].numericValue))' "$RUNNER_TEMP/$device-$run.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-reports
+          path: |
+            ${{ runner.temp }}/mobile-*.json
+            ${{ runner.temp }}/desktop-*.json
