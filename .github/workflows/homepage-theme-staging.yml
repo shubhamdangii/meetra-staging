@@ -1,0 +1,108 @@
+name: Publish staging homepage themes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/homepage-theme-staging.yml']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 5e227448326e9338d3487f9ed5f6640baefb004c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify isolated staging settings
+        env:
+          API: ${{ vars.STAGING_SUPABASE_URL }}
+          KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          test "$API" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$KEY"
+      - working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run test:unit
+      - name: Build staging only
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: npm run build
+      - name: Verify export and mobile and desktop theme changes
+        working-directory: web
+        run: |
+          grep -q STAGING out/index.html
+          test -s out/admin/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          node scripts/search-export-audit.mjs out staging
+          HOST_CHROMIUM_PATH=/usr/bin/google-chrome ADMIN_TEST_BASE_PATH=/meetra-staging PROFILE_FILTER='seasonal themes' THEME_QA=1 node tests/audit/admin-desk-regression.cjs
+      - run: curl -fsS --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Apply only the staging theme migration
+        run: node web/scripts/staging-theme-migrate.mjs
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+      - name: Check public read and staging Realtime
+        working-directory: web
+        env:
+          API: ${{ vars.STAGING_SUPABASE_URL }}
+          KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {createClient} from '@supabase/supabase-js';
+          const db=createClient(process.env.API,process.env.KEY);
+          const {data,error}=await db.from('homepage_theme').select('mode,month,revision').single();
+          if(error||!data)throw Error(error?.code||'Missing theme');
+          console.log('Staging mode',data.mode);
+          const ch=db.channel('theme-qa').on('postgres_changes',{event:'UPDATE',schema:'public',table:'homepage_theme'},()=>{});
+          await new Promise((ok,no)=>ch.subscribe(status=>status==='SUBSCRIBED'?ok():no(Error(status))));
+          console.log('Realtime subscribed');
+          await db.removeChannel(ch);
+          process.exit(0);
+          NODE
+          git rev-parse HEAD > out/theme-build.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify published staging version
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          sha=5e227448326e9338d3487f9ed5f6640baefb004c
+          for i in {1..15}; do
+            if [ "$(curl -fsS "$url/theme-build.txt?v=$sha-$i")" = "$sha" ]; then
+              curl -fsS "$url/admin/?tab=themes&v=$sha" > admin.html
+              grep -q STAGING admin.html
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
