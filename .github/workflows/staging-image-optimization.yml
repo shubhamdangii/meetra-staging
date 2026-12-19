@@ -12,7 +12,7 @@ concurrency:
   group: staging-pages
   cancel-in-progress: false
 env:
-  CANDIDATE: dda8fe44c8da1db1f53f4f8443d83fa5ea69d7d1
+  CANDIDATE: 7dd3814574cdb74bd139f123203a56aa7c07029f
   NEXT_TELEMETRY_DISABLED: '1'
 jobs:
   build:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: dda8fe44c8da1db1f53f4f8443d83fa5ea69d7d1
+          ref: 7dd3814574cdb74bd139f123203a56aa7c07029f
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: dda8fe44c8da1db1f53f4f8443d83fa5ea69d7d1
+          ref: 7dd3814574cdb74bd139f123203a56aa7c07029f
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
