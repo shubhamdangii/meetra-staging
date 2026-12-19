@@ -106,14 +106,14 @@ jobs:
               const prod=[];await ctx.route('**/*',r=>{if(r.request().url().includes('eqzwolwhecotwiphmjrd.supabase.co')){prod.push(r.request().url());return r.abort()}return r.continue()});
               const page=await ctx.newPage();
               await ctx.addInitScript(()=>localStorage.setItem('mt-browsing-city',JSON.stringify('ahmedabad')));
-              await page.goto(base+'?image-qa='+Date.now(),{waitUntil:'domcontentloaded'});
+              await page.goto(base+'?image-qa='+Date.now(),{waitUntil:'networkidle',timeout:45000});
               const photo=page.locator('.cityshot .cs-pic img');
               await photo.waitFor({timeout:20000});await photo.evaluate(i=>i.decode());
               const chosen=await photo.evaluate(i=>i.currentSrc);
               assert.ok(chosen.includes('/public-image-variants/'),chosen);
               assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
               await page.locator('.cityshot .cs-pic').press('ArrowRight');
-              await page.waitForTimeout(400);await photo.evaluate(i=>i.decode());
+              await page.waitForFunction(chosen=>document.querySelector('.cityshot .cs-pic img')?.currentSrc!==chosen,chosen,{timeout:10000});await photo.evaluate(i=>i.decode());
               assert.notEqual(await photo.evaluate(i=>i.currentSrc),chosen);
               await page.locator('.cityshot .cs-pic').click();
               await page.locator('.lb-close').waitFor({timeout:10000});
