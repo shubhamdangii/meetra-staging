@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: f1094d82d8aba59567098c49fc0a72b436818514
+          ref: 0c5deabdee0905bbb95ec1af1e9e9b5f770864e8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -53,13 +53,6 @@ jobs:
         run: HOST_CHROMIUM_PATH=/usr/bin/google-chrome ADMIN_TEST_BASE_PATH=/meetra-staging PROFILE_FILTER='city photos' THEME_QA=1 node tests/audit/admin-desk-regression.cjs
       - name: Measure current staging
         run: node web/scripts/staging-carousel-audit.mjs
-      - run: curl -fsS --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Apply isolated carousel settings only
-        run: node web/scripts/staging-carousel-migrate.mjs
-        env:
-          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
-          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out
@@ -75,7 +68,7 @@ jobs:
       - name: Verify published staging UI
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=f1094d82d8aba59567098c49fc0a72b436818514
+          sha=0c5deabdee0905bbb95ec1af1e9e9b5f770864e8
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               for page in admin events profile swipe saved; do
@@ -90,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: f1094d82d8aba59567098c49fc0a72b436818514
+          ref: 0c5deabdee0905bbb95ec1af1e9e9b5f770864e8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -106,6 +99,6 @@ jobs:
           for device in mobile desktop mobile desktop mobile desktop; do
             preset=''
             if [ "$device" = desktop ]; then preset=--preset=desktop; fi
-            "$RUNNER_TEMP/report/node_modules/.bin/lighthouse" https://shubhamdangii.github.io/meetra-staging/ $preset --only-categories=performance,accessibility,best-practices --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/$device.json"
-            node -e 'const r=require(process.argv[1]);console.log("SCORES",r.configSettings.formFactor,Object.values(r.categories).map(c=>[c.id,c.score]),["first-contentful-paint","largest-contentful-paint","total-blocking-time","cumulative-layout-shift","speed-index"].map(k=>r.audits[k].numericValue))' "$RUNNER_TEMP/$device.json"
+            "$RUNNER_TEMP/report/node_modules/.bin/lighthouse" https://shubhamdangii.github.io/meetra-staging/ $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/$device.json"
+            node -e 'const r=require(process.argv[1]);console.log("DIAG",JSON.stringify({lcp:r.audits["lcp-breakdown-insight"]?.details?.items?.[1]?.snippet,tasks:r.audits["long-tasks"]?.details?.items?.slice(0,5).map(x=>[x.url?.split("/").pop(),Math.round(x.duration)]),cpu:r.audits["mainthread-work-breakdown"]?.details?.items?.slice(0,4).map(x=>[x.group,Math.round(x.duration)])}));console.log("SCORES",r.configSettings.formFactor,Object.values(r.categories).map(c=>[c.id,c.score]),["first-contentful-paint","largest-contentful-paint","total-blocking-time","cumulative-layout-shift","speed-index"].map(k=>r.audits[k].numericValue))' "$RUNNER_TEMP/$device.json"
           done
