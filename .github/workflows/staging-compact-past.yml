@@ -1,0 +1,104 @@
+name: Compact past experiences staging
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-compact-past.yml']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 1d7431deeca30fcd2f83d0c880a385193905d068
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run test:unit
+      - name: Build staging only
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm run build
+          grep -q STAGING out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          node scripts/search-export-audit.mjs out staging
+          git rev-parse HEAD > out/ui-version.txt
+      - name: Desktop and Android-sized Chromium regression
+        working-directory: web
+        env:
+          HOST_CHROMIUM_PATH: /usr/bin/google-chrome
+          MEMORIES_BASE_PATH: /meetra-staging
+          MEMORIES_AUTH_STORAGE_KEY: sb-xzpujadspyhrtassekkd-auth-token
+          PROFILE_FILTER: compact past
+          GALLERY_SCREENSHOT_DIR: /tmp/compact-past-chromium
+        run: |
+          mkdir -p "$GALLERY_SCREENSHOT_DIR"
+          node tests/audit/memories-regression.cjs
+      - name: iPhone-sized WebKit regression
+        working-directory: web
+        env:
+          MEMORIES_WEBKIT: '1'
+          MEMORIES_BASE_PATH: /meetra-staging
+          MEMORIES_AUTH_STORAGE_KEY: sb-xzpujadspyhrtassekkd-auth-token
+          PROFILE_FILTER: compact past albums
+          GALLERY_SCREENSHOT_DIR: /tmp/compact-past-webkit
+        run: |
+          npx playwright install --with-deps webkit
+          mkdir -p "$GALLERY_SCREENSHOT_DIR"
+          node tests/audit/memories-regression.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compact-past-screenshots
+          path: /tmp/compact-past-*
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify published staging layout revision
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          sha=1d7431deeca30fcd2f83d0c880a385193905d068
+          for i in {1..15}; do
+            if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
+              for page in '' past/ past/goransh-live/; do
+                curl -fsS "$url/$page?v=$sha" > result.html
+                grep -q STAGING result.html
+              done
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
