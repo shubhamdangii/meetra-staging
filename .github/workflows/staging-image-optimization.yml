@@ -1,0 +1,147 @@
+name: Verify image optimization on hosted staging
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-image-optimization.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+env:
+  CANDIDATE: 4034d49c9a76cbecc241d799c17a42559afbfc8d
+  NEXT_TELEMETRY_DISABLED: '1'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 4034d49c9a76cbecc241d799c17a42559afbfc8d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test image fixtures and upload compression
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          node tests/regression/public-image-variants.test.cjs
+          HOST_CHROMIUM_PATH=/usr/bin/google-chrome node tests/regression/image-optimization.test.cjs
+          node tests/regression/performance-resources.test.cjs
+      - name: Build isolated staging preview
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          node scripts/optimize-deploy-images.mjs public
+          npm run build
+          grep -q 'STAGING · Test environment' out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          grep -q 'noindex' out/index.html
+          test -s out/image-fixture/fixture-0.jpg
+          test -n "$(find out/public-image-variants -name '*.webp' -print -quit)"
+          rm -f out/CNAME
+          printf '%s\n' "$CANDIDATE" > out/ui-version.txt
+          HOST_CHROMIUM_PATH=/usr/bin/google-chrome SPEED_BASE_PATH=/meetra-staging node tests/regression/city-carousel-date.test.cjs --browser
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Confirm exact preview, noindex and isolation
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          for i in {1..20}; do
+            if [ "$(curl -fsS "$url/ui-version.txt?v=$CANDIDATE-$i" || true)" = "$CANDIDATE" ]; then
+              curl -fsS "$url/?v=$CANDIDATE" > staging.html
+              grep -q 'STAGING · Test environment' staging.html
+              grep -q noindex staging.html
+              curl -fsS "$url/robots.txt" | grep -q 'Disallow: /'
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 4034d49c9a76cbecc241d799c17a42559afbfc8d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify hosted photo responsiveness and carousel
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium} from 'playwright';
+          const base='https://shubhamdangii.github.io/meetra-staging/';
+          const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+          try{
+            for(const width of [390,1366]){
+              const ctx=await browser.newContext({viewport:{width,height:844},deviceScaleFactor:width<600?2:1,reducedMotion:'reduce',serviceWorkers:'block'});
+              const prod=[];await ctx.route('**/*',r=>{if(r.request().url().includes('eqzwolwhecotwiphmjrd.supabase.co')){prod.push(r.request().url());return r.abort()}return r.continue()});
+              const page=await ctx.newPage();
+              await ctx.addInitScript(()=>localStorage.setItem('mt-browsing-city',JSON.stringify('ahmedabad')));
+              await page.goto(base+'?image-qa='+Date.now(),{waitUntil:'domcontentloaded'});
+              const photo=page.locator('.cityshot .cs-pic img');
+              await photo.waitFor({timeout:20000});await photo.evaluate(i=>i.decode());
+              const chosen=await photo.evaluate(i=>i.currentSrc);
+              assert.ok(chosen.includes('/public-image-variants/'),chosen);
+              assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+              await page.locator('.cityshot .cs-pic').press('ArrowRight');
+              await page.waitForTimeout(400);await photo.evaluate(i=>i.decode());
+              assert.notEqual(await photo.evaluate(i=>i.currentSrc),chosen);
+              await page.locator('.cityshot .cs-pic').click();
+              await page.locator('.lb-close').waitFor({timeout:10000});
+              assert.deepEqual(prod,[]);
+              console.log('PASS HOSTED PHOTO',width,chosen);
+              await ctx.close();
+            }
+          }finally{await browser.close();}
+          JS
+      - name: Lighthouse hosted staging and current live mobile and desktop
+        run: |
+          mkdir -p "$RUNNER_TEMP/image-reports"
+          npm install --prefix "$RUNNER_TEMP/lh" --no-fund --no-audit --ignore-scripts lighthouse@13.9.1
+          for target in live staging; do
+            url=https://minglos.in/
+            if [ "$target" = staging ]; then url=https://shubhamdangii.github.io/meetra-staging/; fi
+            for device in mobile desktop; do
+              preset=''
+              if [ "$device" = desktop ]; then preset=--preset=desktop; fi
+              "$RUNNER_TEMP/lh/node_modules/.bin/lighthouse" "$url" $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/image-reports/$target-$device.json"
+              node -e 'const d=require(process.argv[1]);console.log("IMAGE QA SCORES",process.argv[1],JSON.stringify(Object.fromEntries(Object.entries(d.categories).map(([k,v])=>[k,Math.round(v.score*100)]))),"LCP",d.audits["largest-contentful-paint"].displayValue,"CLS",d.audits["cumulative-layout-shift"].displayValue);if(d.runtimeError)process.exit(1)' "$RUNNER_TEMP/image-reports/$target-$device.json"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-lighthouse
+          path: ${{ runner.temp }}/image-reports
+      - name: Enforce hosted accessibility and performance gate
+        run: |
+          node -e 'for(const mode of ["mobile","desktop"]){const d=require(process.env.RUNNER_TEMP+"/image-reports/staging-"+mode+".json");if(d.categories.accessibility.score<1||d.categories["best-practices"].score<1||d.categories.seo.auditRefs.some(ref=>ref.weight>0&&ref.id!=="is-crawlable"&&d.audits[ref.id]?.score!==null&&d.audits[ref.id]?.score<1)||d.categories.performance.score<(mode==="mobile"?.95:.98))throw Error("Hosted staging gate failed: "+mode)}'
