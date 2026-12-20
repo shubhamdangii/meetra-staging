@@ -1,0 +1,136 @@
+name: Deploy staging UPI demo and check QR pass
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-upi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_APP_ENV: staging
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
+      NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+      NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+      NEXT_PUBLIC_BASE_PATH: /meetra-staging
+      NEXT_TELEMETRY_DISABLED: '1'
+      SLEIGH_SOURCE: c7e06b925d03c83e8de333e909d2eab5eceeb486
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: c7e06b925d03c83e8de333e909d2eab5eceeb486
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build isolated staging export
+        working-directory: web
+        run: |
+          test "$(git rev-parse HEAD)" = "$SLEIGH_SOURCE"
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm ci --no-audit --no-fund
+          (cd .. && node --experimental-strip-types supabase/tests/cashfree-sandbox.mjs)
+          npm run typecheck
+          NEXT_PUBLIC_BASE_PATH= npm run test:unit
+          npm run build
+          grep -q 'STAGING · Test environment' out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          node scripts/search-export-audit.mjs out staging
+          rm -f out/CNAME
+          printf '%s\n' "$SLEIGH_SOURCE" > out/ui-version.txt
+      - name: Check overlay, interaction, and expiry
+        working-directory: web
+        run: |
+          QA_BASE_PATH=/meetra-staging node tests/qa/serve.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:3100/meetra-staging/ >/dev/null && break; sleep 1; done
+          HOST_CHROMIUM_PATH=/usr/bin/google-chrome node tests/regression/seasonal-sleigh-staging.test.cjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  schema:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 8
+    concurrency: staging-database
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: c7e06b925d03c83e8de333e909d2eab5eceeb486
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - run: node web/scripts/staging-upi.mjs --install
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+  publish:
+    needs: schema
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify the hosted staging revision
+        env:
+          SLEIGH_SOURCE: c7e06b925d03c83e8de333e909d2eab5eceeb486
+        run: |
+          for i in {1..24}; do
+            if [ "$(curl -fsS "https://shubhamdangii.github.io/meetra-staging/ui-version.txt?v=$SLEIGH_SOURCE-$i" || true)" = "$SLEIGH_SOURCE" ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 8
+    concurrency: staging-database
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: c7e06b925d03c83e8de333e909d2eab5eceeb486
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: web
+      - run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: node web/scripts/staging-upi.mjs
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
