@@ -12,7 +12,7 @@ concurrency:
   group: staging-pages
   cancel-in-progress: false
 env:
-  CANDIDATE: 9594fcd7faff15f09a5d940fc28331a08aaf65fc
+  CANDIDATE: 5801c56d4c688b93cdda44e0760366a693f5c352
   NEXT_TELEMETRY_DISABLED: '1'
 jobs:
   build:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 9594fcd7faff15f09a5d940fc28331a08aaf65fc
+          ref: 5801c56d4c688b93cdda44e0760366a693f5c352
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 9594fcd7faff15f09a5d940fc28331a08aaf65fc
+          ref: 5801c56d4c688b93cdda44e0760366a693f5c352
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -127,10 +127,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/christmas"
           npm install --prefix "$RUNNER_TEMP/lh" --no-fund --no-audit --ignore-scripts lighthouse@13.9.1
+          for round in 1 2 3; do
           for device in mobile desktop; do
             preset=''; if [ "$device" = desktop ]; then preset=--preset=desktop; fi
-            "$RUNNER_TEMP/lh/node_modules/.bin/lighthouse" 'https://shubhamdangii.github.io/meetra-staging/' $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/christmas/$device.json"
-            node -e 'const d=require(process.argv[1]);if(d.runtimeError)throw Error(d.runtimeError.message);console.log("CHRISTMAS SCORES",JSON.stringify(Object.fromEntries(Object.entries(d.categories).map(([k,v])=>[k,Math.round(v.score*100)]))),"LCP",d.audits["largest-contentful-paint"].displayValue,"TBT",d.audits["total-blocking-time"].displayValue,"CLS",d.audits["cumulative-layout-shift"].displayValue)' "$RUNNER_TEMP/christmas/$device.json"
+            "$RUNNER_TEMP/lh/node_modules/.bin/lighthouse" 'https://shubhamdangii.github.io/meetra-staging/' $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/christmas/$device-$round.json"
+            node -e 'const d=require(process.argv[1]);if(d.runtimeError)throw Error(d.runtimeError.message);console.log("CHRISTMAS SCORES",process.argv[1],JSON.stringify(Object.fromEntries(Object.entries(d.categories).map(([k,v])=>[k,Math.round(v.score*100)]))),"LCP",d.audits["largest-contentful-paint"].displayValue,"TBT",d.audits["total-blocking-time"].displayValue,"CLS",d.audits["cumulative-layout-shift"].displayValue)' "$RUNNER_TEMP/christmas/$device-$round.json"
+          done
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -140,4 +142,4 @@ jobs:
       - name: Require 100 mobile and desktop performance
         if: always()
         run: |
-          node -e 'for(const mode of ["mobile","desktop"]){const d=require(process.env.RUNNER_TEMP+"/christmas/"+mode+".json");if(Math.round(d.categories.performance.score*100)!==100||d.categories.accessibility.score<1||d.categories["best-practices"].score<1)throw Error("100 gate failed: "+mode)}'
+          node -e 'for(const round of [1,2,3])for(const mode of ["mobile","desktop"]){const d=require(process.env.RUNNER_TEMP+"/christmas/"+mode+"-"+round+".json");if(Math.round(d.categories.performance.score*100)!==100||d.categories.accessibility.score<1||d.categories["best-practices"].score<1)throw Error("100 gate failed: "+mode)}'
