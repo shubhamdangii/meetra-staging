@@ -1,0 +1,142 @@
+name: Christmas V2 isolated staging
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-christmas-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+env:
+  CANDIDATE: f3035b390bb182cfea91cd86971cb5ff8da5eb65
+  NEXT_TELEMETRY_DISABLED: '1'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: f3035b390bb182cfea91cd86971cb5ff8da5eb65
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build exact staging candidate
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          node tests/regression/performance-resources.test.cjs
+          node scripts/optimize-deploy-images.mjs public
+          npm run build
+          grep -q 'STAGING · Test environment' out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          grep -q 'noindex' out/index.html
+          rm -f out/CNAME
+          echo "$CANDIDATE" > out/ui-version.txt
+          HOST_CHROMIUM_PATH=/usr/bin/google-chrome SPEED_BASE_PATH=/meetra-staging node tests/regression/city-carousel-date.test.cjs --browser
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  hosted:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Confirm exact deployed revision
+        run: |
+          for i in {1..20}; do
+            if [ "$(curl -fsS "https://shubhamdangii.github.io/meetra-staging/ui-version.txt?v=$CANDIDATE-$i" || true)" = "$CANDIDATE" ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: f3035b390bb182cfea91cd86971cb5ff8da5eb65
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Mobile and desktop scroll and carousel regression
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          mkdir -p "$RUNNER_TEMP/christmas"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium} from 'playwright';
+          const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+          try {
+            for(const width of [320,390,1366]){
+              const ctx=await browser.newContext({viewport:{width,height:844},reducedMotion:'no-preference',serviceWorkers:'block'});
+              const prod=[];
+              await ctx.route('**/*',r=>{if(r.request().url().includes('eqzwolwhecotwiphmjrd.supabase.co')){prod.push(r.request().url());return r.abort()}return r.continue()});
+              await ctx.addInitScript(()=>localStorage.setItem('mt-browsing-city',JSON.stringify('ahmedabad')));
+              const page=await ctx.newPage();
+              await page.goto('https://shubhamdangii.github.io/meetra-staging/?christmas-qa='+Date.now(),{waitUntil:'networkidle',timeout:60000});
+              const hero=page.locator('.swap-hero[data-season="12"]');
+              await hero.waitFor({timeout:25000});
+              const photo=page.locator('.cityshot .cs-pic img');
+              await photo.waitFor({timeout:25000});await photo.evaluate(img=>img.decode());
+              assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+              assert.equal(await hero.locator('.season-sky span').nth(1).evaluate(el=>getComputedStyle(el).animationName),'mg-christmas-drift');
+              await page.screenshot({path:process.env.RUNNER_TEMP+'/christmas/'+width+'-hero.png'});
+              const selected=await photo.evaluate(i=>i.currentSrc);
+              await page.locator('.cityshot .cs-pic').press('ArrowRight');
+              await page.waitForFunction(s=>document.querySelector('.cityshot .cs-pic img')?.currentSrc!==s,selected,{timeout:12000});
+              await page.locator('.cityshot .cs-pic').click();await page.locator('.lb-close').waitFor({timeout:10000});await page.locator('.lb-close').click();
+              for(const selector of ['.trend-sec','#how','.home-past-experiences']){
+                const sec=page.locator(selector);await sec.scrollIntoViewIfNeeded();await sec.locator('h2').first().waitFor();
+                const ribbon=await sec.evaluate(el=>({height:getComputedStyle(el,'::before').height,name:getComputedStyle(el,'::before').animationName,pointer:getComputedStyle(el,'::before').pointerEvents}));
+                assert.equal(ribbon.height,'3px');assert.equal(ribbon.name,'mg-christmas-ribbon');assert.equal(ribbon.pointer,'none');
+              }
+              await page.locator('.trend-sec').scrollIntoViewIfNeeded();
+              await page.screenshot({path:process.env.RUNNER_TEMP+'/christmas/'+width+'-scroll.png'});
+              await page.emulateMedia({reducedMotion:'reduce'});
+              assert.equal(await page.locator('.trend-sec').evaluate(el=>getComputedStyle(el,'::before').animationName),'none');
+              assert.deepEqual(prod,[]);
+              console.log('CHRISTMAS PASS',width,'carousel, scrolling, reduced motion, isolation');
+              await ctx.close();
+            }
+          }finally{await browser.close()}
+          JS
+      - name: Actual hosted Lighthouse mobile and desktop
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/christmas"
+          npm install --prefix "$RUNNER_TEMP/lh" --no-fund --no-audit --ignore-scripts lighthouse@13.9.1
+          for device in mobile desktop; do
+            preset=''; if [ "$device" = desktop ]; then preset=--preset=desktop; fi
+            "$RUNNER_TEMP/lh/node_modules/.bin/lighthouse" 'https://shubhamdangii.github.io/meetra-staging/' $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/christmas/$device.json"
+            node -e 'const d=require(process.argv[1]);if(d.runtimeError)throw Error(d.runtimeError.message);console.log("CHRISTMAS SCORES",JSON.stringify(Object.fromEntries(Object.entries(d.categories).map(([k,v])=>[k,Math.round(v.score*100)]))),"LCP",d.audits["largest-contentful-paint"].displayValue,"TBT",d.audits["total-blocking-time"].displayValue,"CLS",d.audits["cumulative-layout-shift"].displayValue)' "$RUNNER_TEMP/christmas/$device.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: christmas-staging-evidence
+          path: ${{ runner.temp }}/christmas
+      - name: Require 100 mobile and desktop performance
+        if: always()
+        run: |
+          node -e 'for(const mode of ["mobile","desktop"]){const d=require(process.env.RUNNER_TEMP+"/christmas/"+mode+".json");if(Math.round(d.categories.performance.score*100)!==100||d.categories.accessibility.score<1||d.categories["best-practices"].score<1)throw Error("100 gate failed: "+mode)}'
