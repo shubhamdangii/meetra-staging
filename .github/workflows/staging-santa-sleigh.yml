@@ -23,12 +23,12 @@ jobs:
       NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
       NEXT_PUBLIC_BASE_PATH: /meetra-staging
       NEXT_TELEMETRY_DISABLED: '1'
-      SLEIGH_SOURCE: 0a515dbb32d6140b77caff0338550af039bf2376
+      SLEIGH_SOURCE: 7f650340547fc4f630d6cc4159898fcd84edd1d0
     steps:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 0a515dbb32d6140b77caff0338550af039bf2376
+          ref: 7f650340547fc4f630d6cc4159898fcd84edd1d0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -42,6 +42,7 @@ jobs:
           test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
           test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
           npm ci --no-audit --no-fund
+          (cd .. && node --experimental-strip-types supabase/tests/cashfree-sandbox.mjs)
           npm run typecheck
           NEXT_PUBLIC_BASE_PATH= npm run test:unit
           npm run build
@@ -72,7 +73,7 @@ jobs:
         uses: actions/deploy-pages@v4
       - name: Verify the hosted staging revision
         env:
-          SLEIGH_SOURCE: 0a515dbb32d6140b77caff0338550af039bf2376
+          SLEIGH_SOURCE: 7f650340547fc4f630d6cc4159898fcd84edd1d0
         run: |
           for i in {1..24}; do
             if [ "$(curl -fsS "https://shubhamdangii.github.io/meetra-staging/ui-version.txt?v=$SLEIGH_SOURCE-$i" || true)" = "$SLEIGH_SOURCE" ]; then exit 0; fi
