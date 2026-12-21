@@ -1,0 +1,38 @@
+name: Lighthouse staging homepage V5
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lighthouse-staging-home.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify exact isolated staging deployment
+        run: |
+          test "$(curl -fsSL https://shubhamdangii.github.io/meetra-staging/ui-version.txt)" = 'd2f277ec06afb986e52048e8933bd3f8bc0ab7c0'
+          curl -fsSL https://shubhamdangii.github.io/meetra-staging/ | grep -q STAGING
+      - name: Measure Lighthouse mobile and desktop three times each
+        run: |
+          npm install --prefix "$RUNNER_TEMP/report" --no-fund --no-audit --ignore-scripts lighthouse@13.9.1
+          run=0
+          for device in mobile desktop mobile desktop mobile desktop; do
+            run=$((run+1))
+            preset=''
+            if [ "$device" = desktop ]; then preset=--preset=desktop; fi
+            "$RUNNER_TEMP/report/node_modules/.bin/lighthouse" https://shubhamdangii.github.io/meetra-staging/ $preset --only-categories=performance,accessibility,best-practices,seo --output=json --quiet --chrome-flags='--headless --no-sandbox' --output-path="$RUNNER_TEMP/$device-$run.json"
+            node -e 'const r=require(process.argv[1]); console.log("SCORES", r.configSettings.formFactor, Object.values(r.categories).map(c=>[c.id,Math.round(c.score*100)]),["first-contentful-paint","largest-contentful-paint","total-blocking-time","cumulative-layout-shift","speed-index"].map(k=>[k,r.audits[k].numericValue])); console.log("DIAG",JSON.stringify({lcp:r.audits["lcp-breakdown-insight"]?.details?.items,tasks:r.audits["long-tasks"]?.details?.items?.slice(0,5),fail:Object.values(r.audits).filter(a=>a.score!==null&&a.score<1&&a.scoreDisplayMode!=="informative").map(a=>[a.id,a.score,a.displayValue]).slice(0,30)}));' "$RUNNER_TEMP/$device-$run.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-lighthouse-reports
+          path: |
+            ${{ runner.temp }}/mobile-*.json
+            ${{ runner.temp }}/desktop-*.json
