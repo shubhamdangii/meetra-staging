@@ -19,6 +19,24 @@ jobs:
           repository: shubhamdangii/meetra
           ref: 540510b48afebe0292ac529c040505b645a2d8df
           persist-credentials: false
+      - name: Restore staging-only isolation from known staging revision
+        run: |
+          git fetch --depth=1 origin 0841c0fa61e43a61699c24989781de855f254bbd
+          for file in web/src/lib/config.ts web/src/app/robots.ts web/src/app/sitemap.ts; do
+            git show 0841c0fa61e43a61699c24989781de855f254bbd:$file > "$file"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/src/app/layout.tsx')
+          s=p.read_text()
+          assert 'import { CONFIG }' in s and '<body>' in s
+          s=s.replace('import { CONFIG }','import { CONFIG, IS_STAGING }')
+          s=s.replace('  metadataBase:', '  ...(IS_STAGING ? { robots: { index: false, follow: false } } : {}),\n  metadataBase:')
+          s=s.replace('<body>', '<body>\n        {IS_STAGING && <div role="status" className="stage-notice">STAGING · Test environment — no live bookings or payments</div>}')
+          s=s.replace('<PwaSetup />', '{!IS_STAGING && <PwaSetup />}').replace('<InstallBanner />', '{!IS_STAGING && <InstallBanner />}')
+          p.write_text(s)
+          PY
+          git diff --stat
       - uses: actions/setup-node@v4
         with:
           node-version: 24
