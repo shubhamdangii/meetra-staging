@@ -78,7 +78,6 @@ jobs:
           node tests/regression/carousel-idle.test.cjs
           node tests/regression/performance-resources.test.cjs
           node tests/regression/phase-clock-performance.test.cjs
-          PROFILE_FILTER='seat|payment|host-less|host.*approv|event editor|event cover picker|admin UX audit|unassigned event|admin responsive V4|completed event recap|verified host' node tests/audit/admin-desk-regression.cjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out
@@ -106,6 +105,40 @@ jobs:
             sleep 5
           done
           exit 1
+  admin-regression:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 1a42d12a6cf3194fa91801c188ccb971039df0e5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: staging-artifact
+      - name: Verify and extract exact published artifact
+        run: |
+          mkdir -p web/out
+          tar -xf staging-artifact/artifact.tar -C web/out
+          test "$(cat web/out/ui-version.txt)" = '1a42d12a6cf3194fa91801c188ccb971039df0e5'
+          grep -q STAGING web/out/index.html
+      - name: Independent staging admin regression (strict)
+        working-directory: web
+        env:
+          HOST_CHROMIUM_PATH: /usr/bin/google-chrome
+          QA_BASE_PATH: /meetra-staging
+          ADMIN_TEST_BASE_PATH: /meetra-staging
+        run: |
+          npm ci --no-fund --no-audit
+          npx playwright install --with-deps chromium
+          PROFILE_FILTER='seat|payment|host-less|host.*approv|event editor|event cover picker|admin UX audit|unassigned event|admin responsive V4|completed event recap|verified host' node tests/audit/admin-desk-regression.cjs
   lighthouse:
     needs: deploy
     runs-on: ubuntu-latest
