@@ -116,7 +116,6 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
           NEXT_PUBLIC_BASE_PATH: /meetra-staging
           BOOKING_BASE_PATH: /meetra-staging
-          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite|paid seat request records|changing group size|pending, cancelled and refunded bookings|manual UPI booking|free event explains|request failure unlocks|successful cancellation persists|hostless live events discoverable'
         run: |
           npx playwright install --with-deps chromium
           # Main currently uses manual checkout for all paid seats.
@@ -132,6 +131,16 @@ jobs:
              await expect(p.getByRole('button',{name:/Pay & confirm/})).toHaveCount(0);
              expect(s.orders).toBe(0);
              '''
+          s = s[:start]+test+s[end:]
+          start = s.index("await check('successful cancellation persists")
+          end = s.index('await close(f)',start)
+          test = s[start:end].replace("await p.getByRole('button',{name:'Yes, cancel'", "await p.getByLabel('Reason (optional)').selectOption('schedule');await p.getByRole('button',{name:'Yes, cancel'")
+          test = test.replace('await expect(p.getByText(/Maybe next time/)).toBeVisible();', "expect(s.bookings[0].cancellation_reason).toBe('schedule');")
           file.write_text(s[:start]+test+s[end:])
           PY
-          node tests/audit/booking-regression.cjs
+          # Collect all failures in one run, retaining the deployment gate.
+          failed=0
+          for group in 'free event explains|changing group size|paid seat request records|hostless live events discoverable|request failure unlocks' 'successful cancellation persists' 'manual UPI booking|pending, cancelled and refunded bookings' 'Creator complimentary solo invite' 'BollyTech .* guest pass'; do
+            PROFILE_FILTER="$group" node tests/audit/booking-regression.cjs || failed=1
+          done
+          exit "$failed"
