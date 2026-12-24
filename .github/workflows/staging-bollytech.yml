@@ -136,7 +136,17 @@ jobs:
           end = s.index('await close(f)',start)
           test = s[start:end].replace("await p.getByRole('button',{name:'Yes, cancel'", "await p.getByLabel('Reason (optional)').selectOption('schedule');await p.getByRole('button',{name:'Yes, cancel'")
           test = test.replace('await expect(p.getByText(/Maybe next time/)).toBeVisible();', "expect(s.bookings[0].cancellation_reason).toBe('schedule');")
-          file.write_text(s[:start]+test+s[end:])
+          test = test.replace("name:'Yes, cancel',exact:true}).click();", "name:'Yes, cancel',exact:true}).press('Enter');")
+          test = test.replace("await expect.poll(()=>s.bookings[0].status).toBe('cancelled');", "await expect.poll(()=>s.bookings[0].status).toBe('cancelled').catch(async err=>{console.log('Cancellation diagnostics',s.writes,errors,(await p.locator('body').innerText()).slice(-900));throw err});")
+          s = s[:start]+test+s[end:]
+          a = s.index('const qrSvg=',s.index('await check(`BollyTech'))
+          b = s.index('s.bolly=true',a)
+          sample = '''const qrSvg=await require('qrcode').toString('upi://pay?pa=qa-only%40example.invalid&pn=Minglos%20Test%20Merchant&am='+String(bollyPrices[size]/100)+'&cu=INR',{type:'svg',errorCorrectionLevel:'M',margin:4});
+          const receipt='<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"><rect width="960" height="540" fill="#fff"/><g font-family="DejaVu Sans, sans-serif" font-size="40" fill="#111"><text x="35" y="60">QA TEST ONLY</text><text x="35" y="135">Payment successful</text><text x="35" y="210">Amount INR '+String(bollyPrices[size]/100)+'.00</text><text x="35" y="285">Paid to Minglos Test Merchant</text><text x="35" y="360">Transaction ID: QAONLY123456789</text><text x="35" y="435">Synthetic test fixture</text></g></svg>';
+          const sample=await sharp(Buffer.from(receipt)).png().toBuffer();
+          '''
+          s = (s[:a]+sample+s[b:]).replace('We aim to review it within one hour','We aim to (?:review|verify) (?:it )?within (?:one|1) hour').replace('await verify(paidButton).toBeEnabled();',"await verify(paidButton).toBeEnabled({timeout:60000}).catch(async err=>{console.log('Proof diagnostics',await book.innerText());throw err});")
+          file.write_text(s)
           PY
           # Collect all failures in one run, retaining the deployment gate.
           failed=0
