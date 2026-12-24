@@ -136,7 +136,7 @@ jobs:
           end = s.index('await close(f)',start)
           test = s[start:end].replace("await p.getByRole('button',{name:'Yes, cancel'", "await p.getByLabel('Reason (optional)').selectOption('schedule');await p.getByRole('button',{name:'Yes, cancel'")
           test = test.replace('await expect(p.getByText(/Maybe next time/)).toBeVisible();', "expect(s.bookings[0].cancellation_reason).toBe('schedule');")
-          test = test.replace("name:'Yes, cancel',exact:true}).click();", "name:'Yes, cancel',exact:true}).press('Enter');")
+          test = test.replace("name:'Yes, cancel',exact:true}).click();", "name:'Yes, cancel',exact:true}).click();const confirmCancel=p.getByRole('button',{name:'Confirm cancellation',exact:true});await expect(confirmCancel).toBeVisible();expect(s.bookings[0].status).toBe('pending');await p.waitForTimeout(500);await confirmCancel.click();")
           test = test.replace("await expect.poll(()=>s.bookings[0].status).toBe('cancelled');", "await expect.poll(()=>s.bookings[0].status).toBe('cancelled').catch(async err=>{console.log('Cancellation diagnostics',s.writes,errors,(await p.locator('body').innerText()).slice(-900));throw err});")
           s = s[:start]+test+s[end:]
           a = s.index('const qrSvg=',s.index('await check(`BollyTech'))
