@@ -1,0 +1,76 @@
+name: Publish Design 1 on isolated staging
+on:
+  push:
+    branches: [main]
+    paths: ['design1/**', '.github/workflows/design1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  overlay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm baseline is still the currently published staging revision
+        run: |
+          test "$(curl -fsS 'https://shubhamdangii.github.io/meetra-staging/ui-version.txt?design1=baseline')" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 51654375720
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Overlay preview only, preserve the staging export
+        run: |
+          mkdir published
+          tar -xf baseline/artifact.tar -C published
+          test "$(cat published/ui-version.txt)" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
+          test -f published/index.html
+          test -f published/login/index.html
+          grep -q STAGING published/index.html
+          grep -q 'Disallow: /' published/robots.txt
+          test ! -e published/design1
+          mkdir published/design1
+          cp design1/index.html design1/ring.js design1/ring.css design1/react-bits.txt published/design1/
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path('published/design1/index.html').read_text()
+          for asset in set(re.findall(r'\.\./images/[^"\s<]+', html)):
+              assert (Path('published/design1') / asset).is_file(), asset
+          assert 'noindex,nofollow' in html
+          assert 'supabase.co' not in html
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: published
+  deploy:
+    needs: overlay
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify both preview and original staging homepage
+        run: |
+          base=https://shubhamdangii.github.io/meetra-staging
+          for i in {1..15}; do
+            if curl -fsS "$base/design1/?v=$GITHUB_SHA-$i" -o /tmp/design1.html && grep -q 'Minglos | Design 1 - Staging' /tmp/design1.html; then
+              test "$(curl -fsS "$base/ui-version.txt?v=$GITHUB_SHA")" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
+              curl -fsS "$base/design1/ring.js?v=$GITHUB_SHA" -o /tmp/ring.js
+              test -s /tmp/ring.js
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
