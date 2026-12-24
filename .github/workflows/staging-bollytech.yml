@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: bffd050f8f622290cb6efce38ecc7a23b65f1113
+          ref: 09c20b30ac60f295763f6f86add829bd3edf6348
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -58,8 +58,7 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
           NEXT_PUBLIC_BASE_PATH: /meetra-staging
           BOOKING_BASE_PATH: /meetra-staging
-          STAGING_QR_BROWSER: '1'
-          PROFILE_FILTER: 'staging BollyTech QR|manual UPI booking'
+          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite'
         run: |
           npx playwright install --with-deps chromium
           node tests/audit/booking-regression.cjs
@@ -78,7 +77,7 @@ jobs:
       - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=bffd050f8f622290cb6efce38ecc7a23b65f1113
+          sha=09c20b30ac60f295763f6f86add829bd3edf6348
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               curl -fsS "$url/event/?v=$sha" | grep -q STAGING
