@@ -87,11 +87,20 @@ jobs:
             await page.goto(url,{waitUntil:'domcontentloaded'});
             await page.locator('.design-intro').waitFor({timeout:30000});
             await page.getByRole('button',{name:'Table',exact:true}).click();
-            await page.getByRole('heading',{name:'Pick a plan'}).waitFor();
+            await page.getByRole('heading',{name:'Pick a plan',exact:true}).waitFor();
             await page.getByRole('button',{name:'People',exact:true}).click();
             await page.locator('.design-story').first().waitFor();
             await page.getByRole('button',{name:'Next story'}).click();
-            assert(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=4,'Page overflow at '+width);
+            await page.locator('.landing-carousel').waitFor({timeout:30000});
+            const next=page.getByRole('button',{name:'Next plan',exact:true});
+            if(await next.isEnabled()) {
+              const active=page.locator('.landing-carousel-dots [aria-current=true]');
+              const before=await active.getAttribute('aria-label');
+              await next.click();
+              await page.waitForFunction(before=>document.querySelector('.landing-carousel-dots [aria-current=true]')?.getAttribute('aria-label')!==before,before,{timeout:10000});
+            }
+            const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+            assert(overflow<=4,'Page overflow at '+width+': '+overflow);
             for(const route of ['events/','saved/','login/','host/','admin/','swipe/']) {
               const response=await page.goto(url+route,{waitUntil:'domcontentloaded'});
               assert.equal(response.status(),200,route);
