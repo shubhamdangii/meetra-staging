@@ -1,0 +1,132 @@
+name: Publish complete Minglos design to isolated staging
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/design-full.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 92a109c1007c94ff2d9ec030798f1f7b8eaa7865
+          persist-credentials: false
+      - run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install and check source
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run test:unit
+      - name: Export complete app using staging only
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging/design
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging/design
+          NEXT_PUBLIC_DESIGN_VARIANT: 'true'
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm run build
+          grep -q STAGING out/index.html
+          grep -q design-theme out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          for route in events event saved login admin host swipe games profile; do test -s "out/$route/index.html"; done
+          git rev-parse HEAD > out/ui-version.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 51666528588
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Preserve existing staging and Design 1
+        run: |
+          mkdir published
+          tar -xf baseline/artifact.tar -C published
+          test "$(cat published/ui-version.txt)" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
+          test -s published/design1/index.html
+          test -s published/index.html
+          test ! -e published/design
+          mv web/out published/design
+          du -sh published
+      - name: Browser responsive smoke checks
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          mkdir -p ../serve-root
+          ln -s "$(realpath ../published)" ../serve-root/meetra-staging
+          python3 -m http.server 3100 --directory ../serve-root > /tmp/design-http.log 2>&1 &
+          node --input-type=module <<'JS'
+          import { chromium } from '@playwright/test';
+          import assert from 'node:assert/strict';
+          const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const url='http://127.0.0.1:3100/meetra-staging/design/';
+          for (const width of [390,768,1440]) {
+            const page=await browser.newPage({viewport:{width,height:900}});
+            await page.goto(url,{waitUntil:'domcontentloaded'});
+            await page.locator('.design-intro').waitFor({timeout:30000});
+            await page.getByRole('button',{name:'Table',exact:true}).click();
+            await page.getByRole('heading',{name:'Pick a plan'}).waitFor();
+            await page.getByRole('button',{name:'People',exact:true}).click();
+            await page.locator('.design-story').first().waitFor();
+            await page.getByRole('button',{name:'Next story'}).click();
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=4,'Page overflow at '+width);
+            for(const route of ['events/','saved/','login/','host/','admin/','swipe/']) {
+              const response=await page.goto(url+route,{waitUntil:'domcontentloaded'});
+              assert.equal(response.status(),200,route);
+              await page.locator('body.design-theme').waitFor();
+            }
+            console.log('PASS design animation controls + layout + routes at '+width+'px');
+            await page.close();
+          }
+          await browser.close();
+          JS
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: published
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify all three published paths
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          sha=92a109c1007c94ff2d9ec030798f1f7b8eaa7865
+          for i in {1..18}; do
+            if [ "$(curl -fsS "$url/design/ui-version.txt?v=$i" || true)" = "$sha" ]; then
+              test "$(curl -fsS "$url/ui-version.txt")" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
+              curl -fsS "$url/design1/" -o /tmp/design1.html
+              curl -fsS "$url/design/" -o /tmp/design.html
+              grep -q design-theme /tmp/design.html
+              for route in events event saved login admin host swipe games profile; do curl -fsS "$url/design/$route/" -o /dev/null; done
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
