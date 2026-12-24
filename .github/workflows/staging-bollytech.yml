@@ -1,4 +1,4 @@
-name: Verify and publish staging YouPI demo
+name: Verify and publish Minglos staging
 on:
   push:
     branches: [main]
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: b8daa089ae1aff6f9453d9d41ea2c53370f46210
+          ref: 5d2d5581ec995df431e010efe16e20d860777815
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -48,6 +48,7 @@ jobs:
           grep -q 'Disallow: /' out/robots.txt
           test -s out/images/events/bollytech-bhilwara-20261226/cover.webp
           node scripts/search-export-audit.mjs out staging
+          test ! -e out/youpi && test ! -e out/youpi-checkout.js && test ! -e out/youpi-frame.html
           git rev-parse HEAD > out/ui-version.txt
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -64,7 +65,7 @@ jobs:
       - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=b8daa089ae1aff6f9453d9d41ea2c53370f46210
+          sha=5d2d5581ec995df431e010efe16e20d860777815
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               curl -fsS "$url/event/?v=$sha" | grep -q STAGING
@@ -83,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: b8daa089ae1aff6f9453d9d41ea2c53370f46210
+          ref: 5d2d5581ec995df431e010efe16e20d860777815
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -111,33 +112,7 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
           NEXT_PUBLIC_BASE_PATH: /meetra-staging
           BOOKING_BASE_PATH: /meetra-staging
-          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite'
+          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite|paid seat request records|changing group size|pending, cancelled and refunded bookings|manual UPI booking|free event explains|request failure unlocks|successful cancellation persists|hostless event accepts'
         run: |
           npx playwright install --with-deps chromium
           node tests/audit/booking-regression.cjs
-
-  local-youpi:
-    runs-on: windows-latest
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: shubhamdangii/meetra
-          ref: b8daa089ae1aff6f9453d9d41ea2c53370f46210
-          persist-credentials: false
-          sparse-checkout: tools/youpi-local
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.24.0
-      - name: Check local YouPI with dummy recipient only
-        shell: bash
-        run: |
-          git init gateway
-          cd gateway
-          git fetch --depth 1 https://github.com/youpi-pg/YouPI-PG.git 405327c27d78ae9d0dccdb1e2d2426cefc359477
-          git checkout --detach FETCH_HEAD
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=ssh://git@github.com/
-          npm ci --ignore-scripts --no-fund --no-audit
-          node ../tools/youpi-local/start.mjs --smoke
