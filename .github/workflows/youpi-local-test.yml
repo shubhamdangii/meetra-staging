@@ -1,0 +1,33 @@
+name: Verify local YouPI gateway QR
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/youpi-local-test.yml']
+permissions:
+  contents: read
+jobs:
+  local-youpi:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 4299091c9d964163d53787112db953d6a75552af
+          persist-credentials: false
+          sparse-checkout: tools/youpi-local
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Check local YouPI with dummy recipient only
+        shell: bash
+        run: |
+          git init gateway
+          cd gateway
+          git fetch --depth 1 https://github.com/youpi-pg/YouPI-PG.git 405327c27d78ae9d0dccdb1e2d2426cefc359477
+          git checkout --detach FETCH_HEAD
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=ssh://git@github.com/
+          npm ci --ignore-scripts --no-fund --no-audit
+          node ../tools/youpi-local/start.mjs --smoke
