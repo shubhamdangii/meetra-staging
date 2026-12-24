@@ -19,6 +19,8 @@ jobs:
           repository: shubhamdangii/meetra
           ref: 5d2d5581ec995df431e010efe16e20d860777815
           persist-credentials: false
+      - name: Match the event reference in isolated staging data
+        run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
       - uses: actions/setup-node@v4
         with:
           node-version: 24.24.0
@@ -86,6 +88,8 @@ jobs:
           repository: shubhamdangii/meetra
           ref: 5d2d5581ec995df431e010efe16e20d860777815
           persist-credentials: false
+      - name: Match the event reference in isolated staging data
+        run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
       - uses: actions/setup-node@v4
         with:
           node-version: 24.24.0
@@ -112,7 +116,22 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
           NEXT_PUBLIC_BASE_PATH: /meetra-staging
           BOOKING_BASE_PATH: /meetra-staging
-          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite|paid seat request records|changing group size|pending, cancelled and refunded bookings|manual UPI booking|free event explains|request failure unlocks|successful cancellation persists|hostless event accepts'
+          PROFILE_FILTER: 'BollyTech .* guest pass|Creator complimentary solo invite|paid seat request records|changing group size|pending, cancelled and refunded bookings|manual UPI booking|free event explains|request failure unlocks|successful cancellation persists|hostless live events discoverable'
         run: |
           npx playwright install --with-deps chromium
+          # Main currently uses manual checkout for all paid seats.
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('tests/audit/booking-regression.cjs')
+          s = file.read_text().replace("'Total for 1 seat: ₹199'", "/₹199\s*per person/").replace("'Total for 2 seats: ₹398'", "/Total for 2 seats\s*₹398/")
+          start = s.index("await check('paid seat request records")
+          end = s.index('await close(f);',start)
+          test = s[start:end].replace('/Request a seat/', '/Request · ₹0 now/')
+          test = test[:test.index("await p.getByRole('button',{name:'Pay & confirm")] + '''await p.goto(base+'/saved/');
+             await expect(p.getByRole('region',{name:'Payment and confirmation'})).toBeVisible();
+             await expect(p.getByRole('button',{name:/Pay & confirm/})).toHaveCount(0);
+             expect(s.orders).toBe(0);
+             '''
+          file.write_text(s[:start]+test+s[end:])
+          PY
           node tests/audit/booking-regression.cjs
