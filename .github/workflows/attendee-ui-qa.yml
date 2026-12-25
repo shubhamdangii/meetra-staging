@@ -90,6 +90,8 @@ jobs:
             await page.route('**/meetra-staging/qa-attendee-preview.js*',r=>r.fulfill({contentType:'application/javascript; charset=utf-8',body:fs.readFileSync('published/qa-attendee-preview.js','utf8')}));
             await page.route('**/meetra-staging/qa-attendee-portraits.json*',r=>r.fulfill({contentType:'application/json',body:fs.readFileSync('published/qa-attendee-portraits.json','utf8')}));
             await page.goto(base+'&qaAttendeePreview=1',{waitUntil:'domcontentloaded'});
+            const switchCity=page.getByText('Switch to Bhilwara',{exact:true});
+            if(await switchCity.waitFor({state:'visible',timeout:12000}).then(()=>true).catch(()=>false)){await switchCity.click();await page.locator('details#going').waitFor({state:'visible',timeout:45000});if(!page.url().includes('qaAttendeePreview=1'))await page.goto(base+'&qaAttendeePreview=1',{waitUntil:'domcontentloaded'});}
             const panel=page.locator('#qa-attendee-preview');
             try{await panel.waitFor({state:'visible',timeout:45000});}catch(e){console.log('Page state at '+width,await page.title(),(await page.locator('main').innerText().catch(()=>'' )).slice(0,500));throw e;}
             await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===60&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
