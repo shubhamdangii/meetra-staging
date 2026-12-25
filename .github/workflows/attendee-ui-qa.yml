@@ -1,4 +1,4 @@
-name: Publish staging-only photographic attendee UI QA preview
+name: Publish compact mixed-avatar QA preview to original staging
 on:
   push:
     branches: [main]
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 51770648099
+          run-id: 51772234971
           github-token: ${{ github.token }}
           path: baseline
       - name: Update only synthetic QA preview, preserve all other staging files
@@ -45,12 +45,22 @@ jobs:
           function build(photos){
            const panel=document.createElement("section");panel.id=key;panel.setAttribute("aria-label","QA attendee simulation");
            panel.style.cssText="border:1px dashed #b8a469;border-radius:12px;padding:12px;margin:10px 0;background:#fff9e8;color:#304404;font:inherit;";
-           const notice=document.createElement("p");notice.style.cssText="font-weight:750;margin:0 0 8px;font-size:12px;color:#735600";notice.textContent="QA DEMO ONLY · AI-generated portraits, not real attendees";
+           const notice=document.createElement("p");notice.style.cssText="font-weight:750;margin:0 0 8px;font-size:12px;color:#735600";notice.textContent="QA DEMO ONLY · Synthetic photos and initials, not real attendees";
            const heading=document.createElement("p");heading.style.cssText="font-weight:750;margin:0 0 8px;font-size:14px";heading.textContent="Sample layout: 60 / 150 seats (40% simulated)";
-           const grid=document.createElement("div");grid.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0";
-           for(let i=0;i<photos.length;i++){const img=document.createElement("img");img.src=photos[i];img.alt="AI-generated fictional adult QA portrait "+(i+1);img.width=34;img.height=34;img.style.cssText="border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #e0e5d7;object-fit:cover;display:block;box-sizing:border-box";grid.append(img)}
-           const footer=document.createElement("small");footer.textContent="36 fictional women · 24 fictional men. Actual guest count above is unchanged.";footer.style.cssText="display:block;color:#625a43;font-size:11px";
-           panel.append(notice,heading,grid,footer);return panel;
+           const grid=document.createElement("div");grid.setAttribute("aria-label","Synthetic QA avatar samples");grid.style.cssText="display:flex;flex-wrap:wrap;row-gap:7px;padding-left:8px;margin:12px 0 8px;align-items:center";
+           const initials=["HE","L","M","N","O","A","R","S","P","K","D","V","T","J","B","G","I","U"];
+           const colors=[["#DCEAFF","#2256A8"],["#DBF3E5","#187344"],["#FADCE9","#983F70"],["#F8E6C9","#8C591E"],["#E8E1FF","#6545AC"],["#D5F1F2","#176A76"]];
+           const initialSlots=new Set([1,4,7,11,14,18,21,24,28,31,34,38,41,44,48,51,54,58]);
+           let expanded=false;
+           const avatarCSS="width:36px;height:36px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #dce2d2;box-sizing:border-box;display:grid;place-items:center;position:relative;margin-left:-8px;flex:0 0 36px;object-fit:cover";
+           const toggle=document.createElement("button");toggle.type="button";toggle.style.cssText="font:inherit;font-size:12px;font-weight:700;color:#304404;background:transparent;border:0;padding:4px 0;text-decoration:underline;cursor:pointer";
+           function paint(){grid.replaceChildren();let initialIndex=0;const count=expanded?60:10;
+           for(let i=0;i<count;i++){let item;if(initialSlots.has(i)){const k=initialIndex++,c=colors[k%colors.length];item=document.createElement("span");item.dataset.initial="true";item.textContent=initials[k];item.setAttribute("role","img");item.setAttribute("aria-label","Fictional QA initial "+initials[k]);item.style.cssText=avatarCSS+";background:"+c[0]+";color:"+c[1]+";font-size:12px;font-weight:700";}else{item=document.createElement("img");item.src=photos[i];item.alt="AI-generated fictional adult QA portrait "+(i+1);item.width=36;item.height=36;item.style.cssText=avatarCSS}item.style.zIndex=String(60-i);grid.append(item)}
+           if(!expanded){const more=document.createElement("span");more.textContent="+50";more.setAttribute("aria-label","50 additional synthetic samples");more.style.cssText=avatarCSS+";background:#e6eccb;color:#304404;font-size:11px;font-weight:800;z-index:0";grid.append(more)}
+           toggle.textContent=expanded?"Show fewer samples":"Show all 60 sample profiles";toggle.setAttribute("aria-expanded",String(expanded));}
+           toggle.addEventListener("click",()=>{expanded=!expanded;paint()});paint();
+           const footer=document.createElement("small");footer.textContent="Illustrative samples only: 36 fictional women · 24 fictional men. Actual guest count above is unchanged.";footer.style.cssText="display:block;color:#625a43;font-size:11px";
+           panel.append(notice,heading,grid,toggle,footer);return panel;
           }
           fetch("/meetra-staging/qa-attendee-portraits.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("QA asset unavailable");return r.json()}).then(photos=>{
            if(!Array.isArray(photos)||photos.length!==60||photos.some(v=>typeof v!=="string"||!v.startsWith("data:image/webp;base64,")))throw Error("Invalid QA asset");
@@ -72,7 +82,7 @@ jobs:
               assert b[:4]==b'RIFF' and b[8:12]==b'WEBP'
           PY
           (cd published && grep -v '  ./qa-attendee-preview.js$' ../before.sha256 | sha256sum -c --quiet)
-          grep -q 'AI-generated portraits, not real attendees' published/qa-attendee-preview.js
+          grep -q 'Synthetic photos and initials, not real attendees' published/qa-attendee-preview.js
           grep -q 'Actual guest count above is unchanged' published/qa-attendee-preview.js
           grep -q 'Disallow: /' published/robots.txt
       - name: Test actual staging build on phone, tablet, laptop
@@ -94,17 +104,27 @@ jobs:
             if(await switchCity.waitFor({state:'visible',timeout:12000}).then(()=>true).catch(()=>false)){await switchCity.click();await page.locator('details#going').waitFor({state:'visible',timeout:45000});if(!page.url().includes('qaAttendeePreview=1'))await page.goto(base+'&qaAttendeePreview=1',{waitUntil:'domcontentloaded'});}
             const panel=page.locator('#qa-attendee-preview');
             try{await panel.waitFor({state:'visible',timeout:45000});}catch(e){console.log('Page state at '+width,await page.title(),(await page.locator('main').innerText().catch(()=>'' )).slice(0,500));throw e;}
-            await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===60&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
-            assert.equal(await panel.locator('img').count(),60);
+            await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===7&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
+            assert.equal(await panel.locator('[data-initial=true]').count(),3);
+            assert.equal(await panel.getByText('+50',{exact:true}).count(),1);
             assert((await panel.innerText()).includes('not real attendees'));
             assert(await panel.evaluate(p=>p.getBoundingClientRect().right<=innerWidth+1));
+            assert(await panel.locator('img').first().evaluate(el=>getComputedStyle(el).marginLeft==='-8px'));
+            await panel.getByRole('button',{name:'Show all 60 sample profiles'}).click();
+            await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===42&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
+            assert.equal(await panel.locator('[data-initial=true]').count(),18);
+            assert(await panel.evaluate(p=>p.getBoundingClientRect().right<=innerWidth+1));
+            await panel.getByRole('button',{name:'Show fewer samples'}).click();
+            assert.equal(await panel.locator('img').count(),7);
             const details=panel.locator('xpath=..');
             assert((await details.innerText()).includes("Who's coming"));
+            await page.locator('.who-coming').waitFor({state:'visible',timeout:30000});
+            await page.getByText('Now browsing Bhilwara',{exact:true}).waitFor({state:'hidden',timeout:15000});
             if(width===390)await details.screenshot({path:'published/qa-attendee-mobile-preview.png'});
             await page.goto(base,{waitUntil:'domcontentloaded'});
             await page.locator('details#going').waitFor({state:'visible',timeout:45000});
             assert.equal(await page.locator('#qa-attendee-preview').count(),0);
-            console.log('PASS '+width+'px: 60 photographic assets, opt-in preview, real staging attendee section preserved');
+            console.log('PASS '+width+'px: overlapping avatars, 42 photos and 18 initials, opt-in preview, real staging attendee section preserved');
             await page.close();
           }}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});
           JS
@@ -125,7 +145,7 @@ jobs:
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
           for i in {1..18}; do
-            if curl -fsS "$url/qa-attendee-preview.js?v=$i" -o /tmp/qa.js && grep -q 'AI-generated portraits, not real attendees' /tmp/qa.js; then
+            if curl -fsS "$url/qa-attendee-preview.js?v=$i" -o /tmp/qa.js && grep -q 'Synthetic photos and initials, not real attendees' /tmp/qa.js; then
               curl -fsS "$url/qa-attendee-portraits.json" -o /dev/null
               curl -fsS "$url/qa-attendee-mobile-preview.png" -o /dev/null
               test "$(curl -fsS "$url/ui-version.txt")" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
