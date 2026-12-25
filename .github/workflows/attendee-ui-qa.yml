@@ -55,7 +55,7 @@ jobs:
           fetch("/meetra-staging/qa-attendee-portraits.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("QA asset unavailable");return r.json()}).then(photos=>{
            if(!Array.isArray(photos)||photos.length!==60||photos.some(v=>typeof v!=="string"||!v.startsWith("data:image/webp;base64,")))throw Error("Invalid QA asset");
            const panel=build(photos);
-           function attach(){const target=Array.from(document.querySelectorAll(".who-coming")).find(visible);if(!target)return false;if(panel.previousElementSibling!==target||!panel.isConnected)target.insertAdjacentElement("afterend",panel);return true}
+           function attach(){const section=Array.from(document.querySelectorAll("details#going")).find(visible);if(section){if(panel.parentElement!==section||section.lastElementChild!==panel)section.append(panel);return true}const target=Array.from(document.querySelectorAll(".who-coming")).find(visible);if(!target)return false;if(panel.previousElementSibling!==target||!panel.isConnected)target.insertAdjacentElement("afterend",panel);return true}
            const observer=new MutationObserver(attach);observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",attach,{passive:true});attach();
           }).catch(e=>console.warn("Staging QA preview:",e.message));
           })();
@@ -79,31 +79,30 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/qa-browser" --no-save --no-audit --no-fund playwright@1.65.1
           "$RUNNER_TEMP/qa-browser/node_modules/.bin/playwright" install --with-deps chromium
-          mkdir serve-root
-          ln -s "$(realpath published)" serve-root/meetra-staging
-          python3 -m http.server 3100 --directory serve-root > /tmp/qa-http.log 2>&1 &
-          for i in {1..12}; do curl -fsS http://127.0.0.1:3100/meetra-staging/event/ -o /dev/null && break; sleep 1; done
           node <<'JS'
           const {chromium}=require(process.env.RUNNER_TEMP+'/qa-browser/node_modules/playwright');
           const assert=require('node:assert/strict');
+          const fs=require('node:fs');
           (async()=>{const browser=await chromium.launch({args:['--no-sandbox']});
-          const base='http://127.0.0.1:3100/meetra-staging/event/?id=x1221-bhilwara-20261226';
+          const base='https://shubhamdangii.github.io/meetra-staging/event/?id=x1221-bhilwara-20261226';
           try{for(const width of [390,768,1440]){
             const page=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:1});
+            await page.route('**/meetra-staging/qa-attendee-preview.js*',r=>r.fulfill({contentType:'application/javascript; charset=utf-8',body:fs.readFileSync('published/qa-attendee-preview.js','utf8')}));
+            await page.route('**/meetra-staging/qa-attendee-portraits.json*',r=>r.fulfill({contentType:'application/json',body:fs.readFileSync('published/qa-attendee-portraits.json','utf8')}));
             await page.goto(base+'&qaAttendeePreview=1',{waitUntil:'domcontentloaded'});
             const panel=page.locator('#qa-attendee-preview');
-            await panel.waitFor({state:'visible',timeout:45000});
+            try{await panel.waitFor({state:'visible',timeout:45000});}catch(e){console.log('Page state at '+width,await page.title(),(await page.locator('main').innerText().catch(()=>'' )).slice(0,500));throw e;}
             await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===60&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
             assert.equal(await panel.locator('img').count(),60);
-            const actual=await panel.evaluate(p=>p.previousElementSibling?.innerText);
-            assert(actual&&actual.includes('Only profile photos'));
             assert((await panel.innerText()).includes('not real attendees'));
             assert(await panel.evaluate(p=>p.getBoundingClientRect().right<=innerWidth+1));
-            if(width===390)await panel.locator('xpath=..').screenshot({path:'published/qa-attendee-mobile-preview.png'});
+            const details=panel.locator('xpath=..');
+            assert((await details.innerText()).includes("Who's coming"));
+            if(width===390)await details.screenshot({path:'published/qa-attendee-mobile-preview.png'});
             await page.goto(base,{waitUntil:'domcontentloaded'});
-            await page.locator('.who-coming').filter({visible:true}).first().waitFor({timeout:45000});
+            await page.locator('details#going').waitFor({state:'visible',timeout:45000});
             assert.equal(await page.locator('#qa-attendee-preview').count(),0);
-            console.log('PASS '+width+'px: 60 photo assets, QA-only display, actual attendee UI preserved');
+            console.log('PASS '+width+'px: 60 photographic assets, opt-in preview, real staging attendee section preserved');
             await page.close();
           }}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});
           JS
