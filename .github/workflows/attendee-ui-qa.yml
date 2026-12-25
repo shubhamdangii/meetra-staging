@@ -1,4 +1,4 @@
-name: Publish staging-only attendee UI QA preview
+name: Publish staging-only photographic attendee UI QA preview
 on:
   push:
     branches: [main]
@@ -14,15 +14,18 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 51668859109
+          run-id: 51770648099
           github-token: ${{ github.token }}
           path: baseline
-      - name: Add isolated QA preview without rebuilding existing pages
+      - name: Update only synthetic QA preview, preserve all other staging files
         run: |
           mkdir published
           tar -xf baseline/artifact.tar -C published
@@ -30,43 +33,80 @@ jobs:
           test -s published/design1/index.html
           test -s published/design/index.html
           test -s published/event/index.html
-          test ! -e published/qa-attendee-preview.js
+          grep -q 'qa-attendee-preview.js' published/event/index.html
           (cd published && find . -type f -print0 | sort -z | xargs -0 sha256sum) > before.sha256
+          cp qa/attendee-portraits.json published/qa-attendee-portraits.json
           cat > published/qa-attendee-preview.js <<'JS'
           (()=>{"use strict";
           const url=new URL(location.href);
           if(url.pathname!=="/meetra-staging/event/"||url.searchParams.get("id")!=="x1221-bhilwara-20261226"||url.searchParams.get("qaAttendeePreview")!=="1")return;
           const key="qa-attendee-preview";
-          const pal=["#e8eacb","#f1d8bd","#d9e9e2","#f6d2d9","#dcdcf4","#e3e8f0"];
-          const skin=["#f1ba95","#d09263","#a96143","#72442d","#e4a77d"];
-          const tops=["#496078","#925764","#54755f","#847045","#69609b","#ab6141"];
-          const colors=i=>[pal[i%pal.length],skin[(i*3+Math.floor(i/6))%skin.length],tops[(i*5+Math.floor(i/5))%tops.length]];
-          function avatar(i){const [bg,face,shirt]=colors(i),woman=i%5<3;const hair=["#312423","#4b3025","#252730"][Math.floor(i/4)%3];const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72"><rect width="72" height="72" fill="'+bg+'"/>'+(woman?'<path d="M16 51V29Q17 9 36 10Q56 11 56 29V52Z" fill="'+hair+'"/>':'<path d="M18 33V26Q18 11 36 11Q56 11 55 32Z" fill="'+hair+'"/>')+'<path d="M10 72Q12 55 36 53Q60 55 62 72" fill="'+shirt+'"/><rect x="30" y="45" width="12" height="15" rx="5" fill="'+face+'"/><ellipse cx="36" cy="34" rx="16" ry="20" fill="'+face+'"/><path d="M20 26Q22 10 36 10Q52 10 53 27Q42 22 36 17Q29 25 20 26" fill="'+hair+'"/><circle cx="30" cy="34" r="1.8" fill="#302323"/><circle cx="42" cy="34" r="1.8" fill="#302323"/><path d="M31 43Q36 47 41 43" stroke="#6f3b30" stroke-width="1.4" fill="none"/>'+(i%7===0?'<path d="M25 33h10v5H25zM37 33h10v5H37zM35 35h2" fill="none" stroke="#313b3b" stroke-width="1"/>':'')+'</svg>';const img=document.createElement("img");img.src="data:image/svg+xml,"+encodeURIComponent(svg);img.alt="Fictional QA illustration "+(i+1);img.width=34;img.height=34;img.style.cssText="border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #e0e5d7;display:block";return img;}
-          function attach(){if(document.getElementById(key))return true;const actual=document.querySelector(".who-coming");if(!actual)return false;
-          const panel=document.createElement("section");panel.id=key;panel.setAttribute("aria-label","QA attendee simulation");panel.style.cssText="border:1px dashed #b8a469;border-radius:12px;padding:12px;margin:10px 0;background:#fff9e8;color:#304404;font:inherit;";
-          const notice=document.createElement("p");notice.style.cssText="font-weight:750;margin:0 0 8px;font-size:12px;color:#735600";notice.textContent="QA DEMO ONLY · Synthetic profiles, not real attendees";
-          const heading=document.createElement("p");heading.style.cssText="font-weight:750;margin:0 0 8px;font-size:14px";heading.textContent="Sample layout: 60 / 150 seats (40% simulated)";
-          const grid=document.createElement("div");grid.style.cssText="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0";for(let i=0;i<60;i++)grid.append(avatar(i));
-          const footer=document.createElement("small");footer.textContent="36 fictional women · 24 fictional men. Actual guest count above is unchanged.";footer.style.cssText="display:block;color:#625a43;font-size:11px";
-          panel.append(notice,heading,grid,footer);actual.insertAdjacentElement("afterend",panel);return true;}
-          if(!attach()){const observer=new MutationObserver(()=>{if(attach())observer.disconnect()});observer.observe(document.body,{childList:true,subtree:true});setTimeout(()=>observer.disconnect(),30000);}
+          const visible=el=>el.getClientRects().length>0&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0;
+          function build(photos){
+           const panel=document.createElement("section");panel.id=key;panel.setAttribute("aria-label","QA attendee simulation");
+           panel.style.cssText="border:1px dashed #b8a469;border-radius:12px;padding:12px;margin:10px 0;background:#fff9e8;color:#304404;font:inherit;";
+           const notice=document.createElement("p");notice.style.cssText="font-weight:750;margin:0 0 8px;font-size:12px;color:#735600";notice.textContent="QA DEMO ONLY · AI-generated portraits, not real attendees";
+           const heading=document.createElement("p");heading.style.cssText="font-weight:750;margin:0 0 8px;font-size:14px";heading.textContent="Sample layout: 60 / 150 seats (40% simulated)";
+           const grid=document.createElement("div");grid.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0";
+           for(let i=0;i<photos.length;i++){const img=document.createElement("img");img.src=photos[i];img.alt="AI-generated fictional adult QA portrait "+(i+1);img.width=34;img.height=34;img.style.cssText="border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #e0e5d7;object-fit:cover;display:block;box-sizing:border-box";grid.append(img)}
+           const footer=document.createElement("small");footer.textContent="36 fictional women · 24 fictional men. Actual guest count above is unchanged.";footer.style.cssText="display:block;color:#625a43;font-size:11px";
+           panel.append(notice,heading,grid,footer);return panel;
+          }
+          fetch("/meetra-staging/qa-attendee-portraits.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("QA asset unavailable");return r.json()}).then(photos=>{
+           if(!Array.isArray(photos)||photos.length!==60||photos.some(v=>typeof v!=="string"||!v.startsWith("data:image/webp;base64,")))throw Error("Invalid QA asset");
+           const panel=build(photos);
+           function attach(){const target=Array.from(document.querySelectorAll(".who-coming")).find(visible);if(!target)return false;if(panel.previousElementSibling!==target||!panel.isConnected)target.insertAdjacentElement("afterend",panel);return true}
+           const observer=new MutationObserver(attach);observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",attach,{passive:true});attach();
+          }).catch(e=>console.warn("Staging QA preview:",e.message));
           })();
           JS
           node --check published/qa-attendee-preview.js
           python3 - <<'PY'
+          import json, base64
           from pathlib import Path
-          p=Path("published/event/index.html")
-          b=p.read_bytes()
-          tag=b'<script defer src="/meetra-staging/qa-attendee-preview.js"></script>'
-          assert b.count(b"</body>")==1
-          assert tag not in b
-          p.write_bytes(b.replace(b"</body>",tag+b"</body>"))
-          assert p.read_bytes().replace(tag,b"")==b
+          a=json.loads(Path('published/qa-attendee-portraits.json').read_text())
+          assert len(a)==60 and len(set(a))==60
+          for s in a:
+              assert s.startswith('data:image/webp;base64,')
+              b=base64.b64decode(s.split(',',1)[1],validate=True)
+              assert b[:4]==b'RIFF' and b[8:12]==b'WEBP'
           PY
-          (cd published && grep -v '  ./event/index.html$' ../before.sha256 | sha256sum -c --quiet)
-          grep -q 'Synthetic profiles, not real attendees' published/qa-attendee-preview.js
+          (cd published && grep -v '  ./qa-attendee-preview.js$' ../before.sha256 | sha256sum -c --quiet)
+          grep -q 'AI-generated portraits, not real attendees' published/qa-attendee-preview.js
           grep -q 'Actual guest count above is unchanged' published/qa-attendee-preview.js
           grep -q 'Disallow: /' published/robots.txt
+      - name: Test actual staging build on phone, tablet, laptop
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa-browser" --no-save --no-audit --no-fund playwright@1.51.1
+          "$RUNNER_TEMP/qa-browser/node_modules/.bin/playwright" install --with-deps chromium
+          mkdir serve-root
+          ln -s "$(realpath published)" serve-root/meetra-staging
+          python3 -m http.server 3100 --directory serve-root > /tmp/qa-http.log 2>&1 &
+          node <<'JS'
+          const {chromium}=require(process.env.RUNNER_TEMP+'/qa-browser/node_modules/playwright');
+          const assert=require('node:assert/strict');
+          (async()=>{const browser=await chromium.launch({args:['--no-sandbox']});
+          const base='http://127.0.0.1:3100/meetra-staging/event/?id=x1221-bhilwara-20261226';
+          try{for(const width of [390,768,1440]){
+            const page=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:1});
+            await page.goto(base+'&qaAttendeePreview=1',{waitUntil:'domcontentloaded'});
+            const panel=page.locator('#qa-attendee-preview');
+            await panel.waitFor({state:'visible',timeout:45000});
+            await page.waitForFunction(()=>{const p=document.querySelector('#qa-attendee-preview');return p&&p.querySelectorAll('img').length===60&&Array.from(p.querySelectorAll('img')).every(i=>i.complete&&i.naturalWidth>0)});
+            assert.equal(await panel.locator('img').count(),60);
+            const actual=await panel.evaluate(p=>p.previousElementSibling?.innerText);
+            assert(actual&&actual.includes('Only profile photos'));
+            assert((await panel.innerText()).includes('not real attendees'));
+            assert(await panel.evaluate(p=>p.getBoundingClientRect().right<=innerWidth+1));
+            if(width===390)await panel.locator('..').screenshot({path:'published/qa-attendee-mobile-preview.png'});
+            await page.goto(base,{waitUntil:'domcontentloaded'});
+            await page.locator('.who-coming').filter({visible:true}).first().waitFor({timeout:45000});
+            assert.equal(await page.locator('#qa-attendee-preview').count(),0);
+            console.log('PASS '+width+'px: 60 photo assets, QA-only display, actual attendee UI preserved');
+            await page.close();
+          }}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          test -s published/qa-attendee-mobile-preview.png
       - uses: actions/upload-pages-artifact@v3
         with:
           path: published
@@ -79,12 +119,13 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-      - name: Verify published staging QA asset and preserved routes
+      - name: Verify staging photo preview and unchanged staging routes
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
           for i in {1..18}; do
-            if curl -fsS "$url/qa-attendee-preview.js?v=$i" -o /tmp/qa.js && grep -q 'Synthetic profiles, not real attendees' /tmp/qa.js; then
-              curl -fsS "$url/event/?v=$i" | grep -q 'qa-attendee-preview.js'
+            if curl -fsS "$url/qa-attendee-preview.js?v=$i" -o /tmp/qa.js && grep -q 'AI-generated portraits, not real attendees' /tmp/qa.js; then
+              curl -fsS "$url/qa-attendee-portraits.json" -o /dev/null
+              curl -fsS "$url/qa-attendee-mobile-preview.png" -o /dev/null
               test "$(curl -fsS "$url/ui-version.txt")" = '7a08b6429b6aaca74300689ca7ed4efdfb182693'
               curl -fsS "$url/design/" -o /dev/null
               curl -fsS "$url/design1/" -o /dev/null
