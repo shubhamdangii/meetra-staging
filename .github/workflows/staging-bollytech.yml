@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 7a08b6429b6aaca74300689ca7ed4efdfb182693
+          ref: 2fca03a4ad8305acc8dffd1546a5d33fe19df2e5
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -52,6 +52,48 @@ jobs:
           node scripts/search-export-audit.mjs out staging
           test ! -e out/youpi && test ! -e out/youpi-checkout.js && test ! -e out/youpi-frame.html
           git rev-parse HEAD > out/ui-version.txt
+      # Pages replaces the entire site. Carry forward the existing isolated previews.
+      - uses: actions/checkout@v4
+        with:
+          path: staging-host
+          persist-credentials: false
+          sparse-checkout: design1
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 96203b05023fdb4e27ec708177cb9f61a416f76e
+          path: existing-design
+          persist-credentials: false
+      - name: Preserve the separately pinned design and original QA assets
+        working-directory: existing-design/web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging/design
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging/design
+          NEXT_PUBLIC_DESIGN_VARIANT: 'true'
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          test "$(curl -fsS --retry 3 "$url/design/ui-version.txt")" = "$(git rev-parse HEAD)"
+          git grep -lz 'x1139-bhilwara-20261226' -- src tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+          npm ci --no-fund --no-audit
+          npm run build
+          git rev-parse HEAD > out/ui-version.txt
+          grep -q design-theme out/index.html
+          mv out ../../web/out/design
+          cd ../../web/out
+          mkdir design1
+          cp ../../staging-host/design1/{index.html,ring.css,ring.js,react-bits.txt} design1/
+          for file in qa-attendee-preview.js qa-attendee-portraits.json qa-attendee-mobile-preview.png; do
+            curl -fsS --retry 3 "$url/$file" -o "$file"
+          done
+          node --check qa-attendee-preview.js
+          sed -i 's#</body>#<script src="/meetra-staging/qa-attendee-preview.js" defer></script></body>#' event/index.html
+          grep -q 'qa-attendee-preview.js' event/index.html
+          grep -q 'plan-stage' index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out
@@ -67,7 +109,7 @@ jobs:
       - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=7a08b6429b6aaca74300689ca7ed4efdfb182693
+          sha=2fca03a4ad8305acc8dffd1546a5d33fe19df2e5
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               curl -fsS "$url/event/?v=$sha" | grep -q STAGING
@@ -86,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 7a08b6429b6aaca74300689ca7ed4efdfb182693
+          ref: 2fca03a4ad8305acc8dffd1546a5d33fe19df2e5
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -165,7 +207,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 7a08b6429b6aaca74300689ca7ed4efdfb182693
+          ref: 2fca03a4ad8305acc8dffd1546a5d33fe19df2e5
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
