@@ -58,12 +58,13 @@ jobs:
           path: staging-host
           persist-credentials: false
           sparse-checkout: design1
-      - uses: actions/checkout@v4
-        with:
-          repository: shubhamdangii/meetra
-          ref: 96203b05023fdb4e27ec708177cb9f61a416f76e
-          path: existing-design
-          persist-credentials: false
+      - name: Read the pinned preview source using the existing public repository
+        timeout-minutes: 3
+        run: |
+          revision=96203b05023fdb4e27ec708177cb9f61a416f76e
+          git fetch --no-tags --depth=1 origin "$revision"
+          git worktree add --detach existing-design "$revision"
+          test "$(git -C existing-design rev-parse HEAD)" = "$revision"
       - name: Preserve the separately pinned design and original QA assets
         working-directory: existing-design/web
         env:
