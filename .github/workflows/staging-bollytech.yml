@@ -1,12 +1,12 @@
 name: Isolated Shubham approved UI QA (no deploy)
 on:
   push:
-    branches: ['qa/shubham-approved-ui-20261230']
+    branches: ['qa/mobile-navigation-20261231']
     paths: ['.github/workflows/staging-bollytech.yml']
 permissions:
   contents: read
 concurrency:
-  group: shubham-approved-ui-isolated-qa
+  group: minglos-phone-navigation-qa-20261231
   cancel-in-progress: false
 jobs:
   build:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: a6ca1b929bfc5234b9a186370430fcc1e803f265
+          ref: 71d5065f1fac903c75345402fabbc946a71d3141
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: a6ca1b929bfc5234b9a186370430fcc1e803f265
+          ref: 71d5065f1fac903c75345402fabbc946a71d3141
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: a6ca1b929bfc5234b9a186370430fcc1e803f265
+          ref: 71d5065f1fac903c75345402fabbc946a71d3141
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
