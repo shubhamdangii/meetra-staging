@@ -1,12 +1,12 @@
-name: Integrated mobile candidate QA (no deploy)
+name: Ticket and customer mobile candidate QA (no deploy)
 on:
   push:
-    branches: ['qa/mobile-combined-20261231']
+    branches: ['qa/ticket-customer-polish-20261231']
     paths: ['.github/workflows/staging-bollytech.yml']
 permissions:
   contents: read
 concurrency:
-  group: minglos-combined-mobile-qa-20261231
+  group: minglos-ticket-customer-qa-20261231
   cancel-in-progress: false
 jobs:
   build:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: bc99c5c80819c23144dab8bbd2286a60ecad6238
+          ref: f8e633c487ea6b9a2ca864fd4c94ddec1af77c75
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: bc99c5c80819c23144dab8bbd2286a60ecad6238
+          ref: f8e633c487ea6b9a2ca864fd4c94ddec1af77c75
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: bc99c5c80819c23144dab8bbd2286a60ecad6238
+          ref: f8e633c487ea6b9a2ca864fd4c94ddec1af77c75
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
