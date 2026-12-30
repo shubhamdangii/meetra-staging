@@ -1,0 +1,42 @@
+name: Akash isolated staging login diagnostics (no deploy)
+on:
+  push:
+    branches: ['qa/akash-login-diagnostics-20261230']
+    paths: ['.github/workflows/akash-staging-login-diagnostics.yml']
+permissions:
+  contents: read
+jobs:
+  login-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: staging-database
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: e9618e3ea415b2ddd39fea6840d5a41802f683aa
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Install locked test dependencies without lifecycle scripts
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Verify diagnostic redaction and network cases with synthetic browser data
+        working-directory: web
+        run: node --test scripts/staging-login-diagnostics.test.mjs
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Four isolated test-account login attempts only
+        run: node web/scripts/staging-four-role-audit.mjs --login-only
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
