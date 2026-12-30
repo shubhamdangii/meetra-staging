@@ -8,7 +8,7 @@ permissions:
 jobs:
   login-diagnostics:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     concurrency:
       group: staging-database
       cancel-in-progress: false
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: e9618e3ea415b2ddd39fea6840d5a41802f683aa
+          ref: 0f1be171166f29891ffe18e41a49edde4ba0fcce
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -32,8 +32,27 @@ jobs:
         run: node --test scripts/staging-login-diagnostics.test.mjs
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Verify and synchronize the exact four isolated QA credentials
+        if: github.event.head_commit.message == 'Synchronize approved staging QA credentials once'
+        run: |
+          node --test web/scripts/staging-qa-credential-sync.test.mjs
+          node web/scripts/staging-qa-credential-sync.mjs --sync-existing-ci
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_QA_SYNC_APPROVAL: sync-four-existing-ci
       - name: Four isolated test-account login attempts only
         run: node web/scripts/staging-four-role-audit.mjs --login-only
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      - name: Existing isolated four-role regression after successful login-only gate
+        run: node web/scripts/staging-four-role-audit.mjs
         env:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
           STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
