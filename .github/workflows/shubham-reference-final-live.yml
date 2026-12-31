@@ -1,0 +1,163 @@
+name: Live final reference UI proof, customer pages and mobile city persistence
+on:
+  push:
+    branches: [qa/shubham-reference-final-public-20261231]
+    paths: ['.github/workflows/shubham-reference-final-live.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 2da9baa5fc6fb57bd712f785d07457984b7111b7
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - name: Capture More Plans section only after exact public staging revision
+        working-directory: web
+        env:
+          ENGINE: ${{ matrix.browser }}
+          EXPECTED_REVISION: 2da9baa5fc6fb57bd712f785d07457984b7111b7
+          PHASE: followup
+        run: |
+          mkdir -p "$RUNNER_TEMP/more-plans-live"
+          npx playwright install --with-deps "${ENGINE}"
+          cat > capture-more-plans.mjs <<'JS'
+          import {chromium,webkit,devices,expect} from '@playwright/test';
+          import {writeFile} from 'node:fs/promises';
+          const engine=process.env.ENGINE, rev=process.env.EXPECTED_REVISION, phase=process.env.PHASE;
+          const model=engine==='chromium'?'Pixel 7':'iPhone 13';
+          const base='https://shubhamdangii.github.io/meetra-staging/';
+          const out=process.env.RUNNER_TEMP+'/more-plans-live';
+          const browser=await (engine==='chromium'?chromium:webkit).launch();
+          const ctx=await browser.newContext({...devices[model],reducedMotion:'reduce',serviceWorkers:'block'});
+          let manifest={rev,phase,engine,model};
+          try{
+            const check=async()=>{const r=await ctx.request.get(base+'ui-version.txt?v='+Date.now(),{timeout:30000}).catch(()=>null);return r?.ok()&&(await r.text()).trim()===rev;};
+            let verified=false;
+            for(let i=0;i<120;i++){if(await check()){verified=true;break;}await new Promise(r=>setTimeout(r,15000));}
+            if(!verified)throw Error('Expected exact public revision not found');
+            const p=await ctx.newPage();
+            const consoleMessages=[],runtimeErrors=[];p.on('console',m=>{if(m.type()==='error')consoleMessages.push(m.text())});p.on('pageerror',e=>runtimeErrors.push(e.message));
+            const path='event/?id=x986-ahmedabad-20270101';
+            const res=await p.goto(new URL(path,base).href,{waitUntil:'domcontentloaded',timeout:30000});
+            if(!res?.ok())throw Error('event unavailable');
+            await expect(p.locator('#book')).toBeVisible({timeout:25000});
+            const eventRoot=p.locator('[data-simple-event-detail]');
+            await expect(eventRoot).toBeVisible();
+            const tabs=eventRoot.getByRole('navigation',{name:'Event information'});
+            await tabs.getByRole('button',{name:'The plan',exact:true}).tap();
+            await expect(eventRoot.locator('#where')).toBeVisible();
+            await p.screenshot({path:out+'/event-the-plan.png',animations:'disabled'});
+            await tabs.getByRole('button',{name:'FAQs',exact:true}).tap();
+            await expect(eventRoot.locator('#before')).toBeVisible();
+            await tabs.getByRole('button',{name:'Details',exact:true}).tap();
+            await expect(eventRoot.locator('#event-details-panel')).toBeVisible();
+            await expect(eventRoot.locator('#book')).toHaveCount(1);
+            await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+            await p.screenshot({path:out+'/event-top.png',animations:'disabled'});
+            manifest.tabs='pass';
+
+            await p.waitForLoadState('networkidle',{timeout:15000}).catch(()=>{});
+            const related=p.getByText('More plans to try',{exact:true}).first();
+            await related.waitFor({state:'visible',timeout:25000});
+            if(await related.evaluate(e=>e.tagName==='SUMMARY'&&!e.parentElement.open))await related.click();
+            const card=p.locator('details').filter({has:related}).last().locator('.grid .card').first();
+            await card.waitFor({state:'visible',timeout:25000});
+            await related.evaluate(e=>e.scrollIntoView({behavior:'instant',block:'start'}));
+            await p.evaluate(()=>document.fonts.ready);
+            await expect.poll(()=>card.evaluate(e=>Number(getComputedStyle(e).opacity)>=0.99&&Math.abs(e.getBoundingClientRect().width-e.offsetWidth)<0.8),{timeout:20000}).toBe(true);
+            await card.locator('img.photo').first().evaluate(async i=>{i.loading='eager';await i.decode().catch(()=>{});}).catch(()=>{});
+            await p.waitForTimeout(350);
+            await p.screenshot({path:out+'/more-plans.png',animations:'disabled'});
+            const geom=await card.evaluate(e=>({card:e.getBoundingClientRect().width,grid:e.parentElement.getBoundingClientRect().width,poster:e.querySelector('.poster').getBoundingClientRect().width,body:e.querySelector('.card-body').getBoundingClientRect().width}));
+            if(geom.card<geom.grid-2||geom.poster<87||geom.body<=geom.poster)throw Error('More Plans live ticket geometry failed: '+JSON.stringify(geom));
+            const go=async(path)=>{const response=await p.goto(new URL(path,base).href,{waitUntil:'domcontentloaded',timeout:30000});if(!response?.ok())throw Error('City page unavailable');};
+            await go('');
+            await expect(p.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar/,{timeout:25000});
+            await p.locator('header .city-btn').tap();
+            let d=p.getByRole('dialog',{name:'Choose your city'});
+            await expect(d).toBeVisible();
+            await d.getByRole('searchbox',{name:'Search city'}).fill('Jaipur');
+            await expect(d.locator('.mg-city-card')).toHaveCount(1);
+            await d.locator('[data-city="jaipur"]').tap();
+            await expect(p.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            await expect(p.locator('[data-customer-ui="landing"]')).toBeVisible({timeout:25000});
+            await go('events/');
+            await expect(p.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            const links=await p.locator('a[href*="/event/?id="]').evaluateAll(els=>els.map(e=>e.getAttribute('href')||''));
+            if(links.some(h=>/-(?:ahmedabad|bhilwara)-\d/.test(h)))throw Error('Jaipur Explore includes another city event');
+            await go('');
+            await expect(p.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            await p.locator('header .city-btn').tap();
+            d=p.getByRole('dialog',{name:'Choose your city'});
+            await d.locator('[data-city="bhilwara"]').tap();
+            await expect(p.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await expect(p.locator('[data-customer-ui="landing"]')).toBeVisible({timeout:25000});
+            await go('events/');
+            await expect(p.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await go('');
+            await expect(p.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await p.locator('header .city-btn').tap();
+            d=p.getByRole('dialog',{name:'Choose your city'});
+            await d.locator('[data-city="ahmedabad"]').tap();
+            await expect(p.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar/,{timeout:25000});
+            await expect(p.locator('[data-customer-ui="landing"]')).toBeVisible({timeout:25000});
+            
+            await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+            const curve=await p.locator('header.home-header').evaluate(el=>({content:getComputedStyle(el,'::after').content,mask:getComputedStyle(el,'::after').maskImage}));
+            if(curve.content==='none'||!curve.mask.includes('radial-gradient'))throw Error('Public phone reverse curve missing');
+            await p.locator('.mg-floating-menu').tap();
+            const menu=p.getByRole('dialog',{name:'More',exact:true});await expect(menu).toBeVisible();
+            const menuStyle=await menu.evaluate(el=>({width:el.getBoundingClientRect().width,blur:getComputedStyle(el).backdropFilter}));
+            if(menuStyle.width>249||menuStyle.blur!=='none')throw Error('Public menu width/glass mismatch: '+JSON.stringify(menuStyle));
+            await p.screenshot({path:out+'/menu.png',animations:'disabled'});
+            await menu.getByRole('button',{name:'Close menu',exact:true}).tap();
+            const footer=p.locator('footer.site-footer');await footer.scrollIntoViewIfNeeded();
+            await expect(footer.locator('[class*="mobileSlogan"]')).toBeHidden();
+            await expect(footer.locator('a.brand-footer')).toBeHidden();
+            const legal=footer.locator('details').filter({has:p.locator('summary').filter({hasText:'Help & legal'})});await legal.locator('summary').tap();
+            await expect(legal.getByRole('link',{name:'Privacy',exact:true})).toBeVisible();
+            await footer.screenshot({path:out+'/footer.png',animations:'disabled'});
+            
+            manifest.customerPages=[];
+            for(const route of ['events/','saved/','login/','games/','guides/','about/','partners/','past/','play/','privacy/','meetups/']){
+              await go(route);await expect(p.locator('#main')).toBeVisible();
+              await p.waitForLoadState('networkidle',{timeout:20000});
+              await p.evaluate(()=>document.fonts.ready);
+              const geometry=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
+              if(geometry.scroll>geometry.width+1)throw Error('Public route overflow: '+route);
+              await p.screenshot({path:out+'/page-'+route.replaceAll('/','')+'.png',animations:'disabled'});
+              manifest.customerPages.push({route,result:'pass',geometry});
+            }
+            manifest.chrome='pass';manifest.consoleMessages=consoleMessages;manifest.runtimeErrors=runtimeErrors;
+
+            if(runtimeErrors.length)throw Error('Public runtime errors: '+JSON.stringify(runtimeErrors));
+            console.log('CITY PASS | Jaipur, Bhilwara, Ahmedabad/Gandhinagar and persistence');
+
+            manifest.city='pass';
+            if(!await check())throw Error('Version changed during capture');
+            manifest={...manifest,path,url:new URL(path,base).href,geometry:geom,viewport:p.viewportSize()};
+            console.log(JSON.stringify(manifest));await writeFile(out+'/manifest.json',JSON.stringify(manifest,null,2));
+          }finally{await browser.close()}
+          JS
+          node capture-more-plans.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-more-plans-followup-${{ matrix.browser }}
+          path: ${{ runner.temp }}/more-plans-live
+          if-no-files-found: error
