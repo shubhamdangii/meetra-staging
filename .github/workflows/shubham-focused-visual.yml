@@ -1,0 +1,102 @@
+name: Focused before-after evidence of footer and search fixes
+on:
+  push:
+    branches: [qa/shubham-ui-visual-comparison-20261231]
+    paths: ['.github/workflows/shubham-focused-visual.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: before
+            run: 52959963213
+            revision: 469a76f5a6d6caae66c02bb7c8a1d5df948c51e9
+          - phase: after
+            run: 52979703552
+            revision: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+      - name: Verify exact revision and capture local fixtures
+        working-directory: web
+        env:
+          EXPECTED_REVISION: ${{ matrix.revision }}
+          UI_AUDIT_SERVE: '1'
+          CAPTURE_DIR: ${{ runner.temp }}/fixture-captures
+        run: |
+          mkdir -p out "$CAPTURE_DIR"
+          tar -xf ../artifact/artifact.tar -C out
+          test "$(tr -d '\r\n' < out/ui-version.txt)" = "$EXPECTED_REVISION"
+          npx playwright install --with-deps chromium
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ui-ux-audit.mjs").read_text()
+          prefix=p[:p.index("\ntry {\n await check")]
+          start=p.index(" async function plansContext")
+          end=p.index("\n for(const [width,touch]",start)
+          Path("scripts/.fixture-capture.mjs").write_text(prefix+p[start:end])
+          PY
+          cat >> scripts/.fixture-capture.mjs <<'JS'
+          const dest=process.env.CAPTURE_DIR;
+          try{
+           for(const width of [320,360]){
+            const ctx=await context(width,true,true,1,'polish');
+            try{
+             const p=await open(ctx,'saved/');
+             const footer=p.locator('footer.site-footer');
+             await expect(footer).toBeVisible();await p.evaluate(()=>document.fonts.ready);
+             await footer.locator('.foot-bottom').scrollIntoViewIfNeeded();
+             await footer.locator('.foot-bottom').screenshot({path:dest+'/footer-'+width+'.png',animations:'disabled'});
+             console.log('CAPTURE footer',width);
+            }finally{await ctx.close()}
+           }
+           for(const [path,searchName,selectName,query] of [['games/','Search games','Play mode','housie'],['hosts/','Find a host','City','ui-audit-no-such-host-9812']]){
+            const ctx=await context(390,true,true,1,'polish');
+            let release,delayed=0;const gate=new Promise(resolve=>{release=resolve});
+            try{
+             const p=await ctx.newPage();await p.route('**/_next/static/**/*.js',async route=>{delayed++;await gate;await route.continue()});
+             await p.goto(new URL(path,base).href,{waitUntil:'commit'});
+             const search=p.getByRole('searchbox',{name:searchName});
+             await expect(search).toBeVisible({timeout:20000});await expect.poll(()=>delayed).toBeGreaterThan(0);
+             console.log('PRE-HYDRATION',path,'search disabled',await search.isDisabled(),'select disabled',await p.getByRole('combobox',{name:selectName,exact:true}).isDisabled());
+             await p.screenshot({path:dest+'/'+path.slice(0,-1)+'-initial.png',animations:'disabled',timeout:15000});
+             release();await p.waitForLoadState('networkidle',{timeout:20000}).catch(()=>{});
+             await expect(search).toBeEnabled({timeout:20000});await search.pressSequentially(query);
+             await expect(search).toHaveValue(query);
+             await p.screenshot({path:dest+'/'+path.slice(0,-1)+'-result.png',animations:'disabled'});
+             console.log('CAPTURE',path);
+            }catch(e){console.log('CAPTURE ERROR',path,String(e.message).slice(0,180))}
+            finally{release();await ctx.close()}
+           }
+          }finally{await browser.close();server?.close()}
+          JS
+          node scripts/.fixture-capture.mjs | tee "$CAPTURE_DIR/capture.log"
+          printf '%s\n' "$EXPECTED_REVISION" > "$CAPTURE_DIR/revision.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-${{ matrix.phase }}
+          path: ${{ runner.temp }}/fixture-captures
+          retention-days: 14
