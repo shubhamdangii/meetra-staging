@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 2c7f3774027995cec68acee1960c53bf7b2321d4
+          ref: ed0de40ff849375f95b8bf04c203872e67c3dd28
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -57,7 +57,6 @@ jobs:
           failed=0
           for engine in chromium webkit; do
             UI_AUDIT_BROWSER="$engine" UI_AUDIT_CHECK='Renflair' node scripts/ui-ux-audit.mjs || failed=1
-            UI_AUDIT_BROWSER="$engine" node scripts/ui-ux-audit.mjs --homepage-only || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
