@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 1c8e798d99d57fb195d61761efa0d1678ebcb4b5
+          ref: 7959c2398a0d0ec50700a7dcb74a4b7fbb26eaab
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
         working-directory: web
         env:
           ENGINE: ${{ matrix.browser }}
-          EXPECTED_REVISION: 1c8e798d99d57fb195d61761efa0d1678ebcb4b5
+          EXPECTED_REVISION: 7959c2398a0d0ec50700a7dcb74a4b7fbb26eaab
           PHASE: simple-ui-gst
         run: |
           mkdir -p "$RUNNER_TEMP/more-plans-live"
@@ -176,6 +176,7 @@ jobs:
             await expect(loginFooter).toHaveCSS('border-top-width','0px');
             await expect(loginFooter).toContainText('08GQAPD3586E1ZW');
             expect(await p.evaluate(()=>Math.abs(document.querySelector('#main').getBoundingClientRect().bottom-document.querySelector('footer.site-footer').getBoundingClientRect().top))).toBeLessThan(2);
+            expect(await p.evaluate(()=>document.querySelector('footer.site-footer').getBoundingClientRect().top-document.querySelector('.auth-card').getBoundingClientRect().bottom)).toBeLessThanOrEqual(16);
             await loginFooter.screenshot({path:out+'/joined-login-footer.png',animations:'disabled'});
             for(const legalPath of ['about/','contact/','terms/','safety/']){
               await p.goto(base+legalPath,{waitUntil:'domcontentloaded'});
