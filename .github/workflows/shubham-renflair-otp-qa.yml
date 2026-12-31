@@ -1,0 +1,68 @@
+name: Renflair restricted staging OTP QA (no deploy)
+on:
+  push:
+    branches: ['qa/shubham-renflair-otp-20270101']
+    paths: ['.github/workflows/shubham-renflair-otp-qa.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 2c7f3774027995cec68acee1960c53bf7b2321d4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test signed hook, no outbound deliveries
+        run: node --test supabase/functions/renflair-send-sms/index.test.ts
+      - name: Typecheck and unit regressions
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run test:unit
+      - name: Build staging candidate (no deploy)
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'true'
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          git grep -lz 'x1139-bhilwara-20261226' -- src tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+          npm run build
+          node scripts/search-export-audit.mjs out staging
+      - name: Chromium and WebKit OTP and customer regressions (all auth mocked)
+        working-directory: web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          UI_AUDIT_SERVE: '1'
+          UI_AUDIT_EXPECT_WHATSAPP: '1'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/renflair-screenshots"
+          npx playwright install --with-deps chromium webkit
+          export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/renflair-screenshots"
+          failed=0
+          for engine in chromium webkit; do
+            UI_AUDIT_BROWSER="$engine" UI_AUDIT_CHECK='Renflair' node scripts/ui-ux-audit.mjs || failed=1
+            UI_AUDIT_BROWSER="$engine" node scripts/ui-ux-audit.mjs --homepage-only || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renflair-otp-qa-screenshots
+          path: ${{ runner.temp }}/renflair-screenshots
+          if-no-files-found: ignore
