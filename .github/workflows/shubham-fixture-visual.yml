@@ -1,0 +1,114 @@
+name: Read-only fixture visual comparison for private customer screens
+on:
+  push:
+    branches: [qa/shubham-ui-visual-comparison-20261231]
+    paths: ['.github/workflows/shubham-fixture-visual.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: before
+            run: 52917149680
+            revision: 8552922bc21fb47430d037be07616e174443a976
+          - phase: after
+            run: 52979703552
+            revision: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+      - name: Verify exact revision and capture local fixtures
+        working-directory: web
+        env:
+          EXPECTED_REVISION: ${{ matrix.revision }}
+          UI_AUDIT_SERVE: '1'
+          CAPTURE_DIR: ${{ runner.temp }}/fixture-captures
+        run: |
+          mkdir -p out "$CAPTURE_DIR"
+          tar -xf ../artifact/artifact.tar -C out
+          test "$(tr -d '\r\n' < out/ui-version.txt)" = "$EXPECTED_REVISION"
+          npx playwright install --with-deps chromium
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ui-ux-audit.mjs").read_text()
+          prefix=p[:p.index("\ntry {\n await check")]
+          start=p.index(" async function plansContext")
+          end=p.index("\n for(const [width,touch]",start)
+          Path("scripts/.fixture-capture.mjs").write_text(prefix+p[start:end])
+          PY
+          cat >> scripts/.fixture-capture.mjs <<'JS'
+          const dest=process.env.CAPTURE_DIR;
+          const save=async(p,name)=>{
+            await p.waitForLoadState('networkidle',{timeout:12000}).catch(()=>{});
+            await p.evaluate(()=>document.fonts.ready);
+            await p.screenshot({path:dest+'/'+name+'.png',animations:'disabled',fullPage:false});
+            console.log('CAPTURE',name,p.url());
+          };
+          const attempt=async(name,fn)=>{try{await fn()}catch(e){console.log('UNAVAILABLE',name,String(e.message).slice(0,240));}};
+          try{
+           const {ctx}=await plansContext(390,true);
+           try{
+            for(const [name,path,heading] of [['36-profile','profile/','Account settings'],['38-welcome','profile/?welcome=1','Complete your profile'],['39-room-lobby','play/','Join friends'],['40-bookings','saved/','Your plans & passes']]){
+             await attempt(name,async()=>{
+              const p=await open(ctx,path);
+              try{
+               await p.getByRole('heading',{name:heading,exact:false}).first().waitFor({state:'visible',timeout:18000});
+               await save(p,name);
+               if(name==='36-profile'){
+                await p.getByRole('heading',{name:'Account settings'}).scrollIntoViewIfNeeded();
+                await save(p,'37-settings');
+               }
+               if(name==='40-bookings'){
+                for(const [n,s] of [['41-upcoming',/^Upcoming/],['42-history',/^History/],['43-saved',/^Saved/]]){
+                 await attempt(n,async()=>{
+                  const b=p.getByRole('button',{name:s}).first();
+                  await b.click({timeout:5000});await save(p,n);
+                 });
+                }
+               }
+              }finally{await p.close()}
+             });
+            }
+           }finally{await ctx.close()}
+           const arch=await context(390,true,true,1,'polish');
+           try{
+             await attempt('44-past-populated',async()=>{
+              const p=await open(arch,'past/');
+              const card=p.locator('.diary-card').filter({hasText:'Finished Meetup'});
+              await card.waitFor({state:'visible',timeout:18000});await save(p,'44-past-populated');
+              await card.click();await p.getByRole('heading',{name:'Finished Meetup',exact:true}).waitFor({state:'visible',timeout:18000});await save(p,'45-memory-populated');await p.close();
+             });
+           }finally{await arch.close()}
+          }finally{await browser.close();server?.close()}
+          
+          JS
+          node scripts/.fixture-capture.mjs | tee "$CAPTURE_DIR/capture.log"
+          printf '%s\n' "$EXPECTED_REVISION" > "$CAPTURE_DIR/revision.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixture-${{ matrix.phase }}
+          path: ${{ runner.temp }}/fixture-captures
+          retention-days: 14
