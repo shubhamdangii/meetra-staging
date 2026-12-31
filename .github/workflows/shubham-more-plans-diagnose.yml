@@ -1,0 +1,62 @@
+name: Diagnose exact More Plans WebKit geometry (no deploy)
+on:
+  push:
+    branches: [qa/shubham-more-plans-mobile-20261231]
+    paths: ['.github/workflows/shubham-more-plans-diagnose.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: d639b49abbe157456744808df137cb34eea3e61f
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 52982828318
+          github-token: ${{ github.token }}
+          path: web/build-artifact
+      - name: Measure rendered WebKit geometry and capture diagnostic screenshots
+        working-directory: web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          UI_AUDIT_SERVE: '1'
+          UI_AUDIT_BROWSER: webkit
+          UI_AUDIT_CHECK: Simple event detail at
+        run: |
+          mkdir -p out "${RUNNER_TEMP}/more-diagnostics"
+          tar -xf build-artifact/artifact.tar -C out
+          test "$(cat out/ui-version.txt)" = "d639b49abbe157456744808df137cb34eea3e61f"
+          npx playwright install --with-deps webkit
+          export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/more-diagnostics"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/ui-ux-audit.mjs')
+          s=p.read_text()
+          marker="       await expect.poll(()=>cards.evaluateAll(rows=>rows.every(card=>{"
+          s=s.replace(marker,"       await p.evaluate(()=>document.fonts.ready);\n       await p.waitForTimeout(500);\n       const geom=async()=>cards.evaluateAll(rows=>rows.map(card=>{",1)
+          old="return r.width>=parent.width-2&&poster.width>=88-1&&poster.right<=body.left+1&&body.right<=r.right+1&&body.width>poster.width&&card.scrollWidth<=card.clientWidth+1&&titleFits&&safeSave;"
+          new="return {r:r.toJSON(),parent:parent.toJSON(),poster:poster.toJSON(),body:body.toJSON(),title:copy.toJSON(),lines:[...range.getClientRects()].map(x=>x.toJSON()),save:save?.toJSON(),date:date?.toJSON(),scroll:card.scrollWidth,client:card.clientWidth,titleFits,safeSave,fit:r.width>=parent.width-2&&poster.width>=88-1&&poster.right<=body.left+1&&body.right<=r.right+1&&body.width>poster.width&&card.scrollWidth<=card.clientWidth+1&&titleFits&&safeSave};"
+          assert old in s
+          s=s.replace(old,new,1)
+          old="})),{message:'More Plans phone tickets must use the full row with cover and readable details side by side'}).toBe(true);"
+          new="}));\n       console.log('DIAGNOSTIC '+width+' '+JSON.stringify(await geom()));\n       await related.screenshot({path:process.env.UI_AUDIT_SCREENSHOT_DIR+'/diagnostic-'+width+'.png',animations:'disabled'});\n       await expect.poll(async()=>{const v=await geom();console.log('RECHECK '+width+' '+JSON.stringify(v));return v.every(x=>x.fit)},{message:'More Plans phone tickets must use the full row with cover and readable details side by side'}).toBe(true);"
+          assert old in s;s=s.replace(old,new,1);p.write_text(s)
+          PY
+          node scripts/ui-ux-audit.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-more-plans-diagnostic
+          path: ${{ runner.temp }}/more-diagnostics
