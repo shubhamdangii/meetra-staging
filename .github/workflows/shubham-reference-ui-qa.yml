@@ -8,7 +8,8 @@ permissions:
   actions: read
 concurrency:
   group: shubham-reference-event-isolated-qa
-  cancel-in-progress: false
+  # Supersede only this owner-specific, read-only candidate QA group.
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
