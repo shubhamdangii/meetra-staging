@@ -48,13 +48,14 @@ jobs:
           const info=[], errors=[];
           const response=await ctx.request.get(base+'ui-version.txt?capture='+Date.now(),{timeout:30000});
           if(!response.ok()||(await response.text()).trim()!==expected)throw Error('Public version does not match required '+expected);
-          const page=await ctx.newPage();
-          page.on('pageerror',err=>errors.push(err.message));
+          let page=await ctx.newPage();
+          const observe=()=>page.on('pageerror',err=>errors.push(err.message));observe();
           const go=async route=>{
             const r=await page.goto(new URL(route,base).href,{waitUntil:'domcontentloaded',timeout:30000});
             if(!r?.ok())throw Error('HTTP '+r?.status()+' '+route);
             await page.locator('#main').waitFor({state:'visible',timeout:25000});
             await page.waitForLoadState('load',{timeout:25000}).catch(()=>{});
+            await page.waitForLoadState('networkidle',{timeout:10000}).catch(()=>{});
             await page.evaluate(()=>Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,4000))]));
           };
           const snap=async (name, route, detail='viewport')=>{
@@ -113,11 +114,13 @@ jobs:
               ['33-delivery','delivery/'],['34-contact','contact/'],['35-safety','safety/']
             ];
             for(const [name,route] of rows)await attempt(name,async()=>{
+              await page.close();page=await ctx.newPage();observe();
               await go(route);
+              if(name==='10-event-detail')await page.locator('#book').waitFor({state:'visible',timeout:25000});
               await snap(name,route);
               if(name==='10-event-detail')await section('11-booking-form',route,'#book');
-              if(name==='12-login'){await page.getByRole('tab',{name:'Sign up'}).tap();await snap('13-signup',route);}
-              if(name==='14-discover'){await page.getByRole('tab',{name:'Add Idea'}).tap();await snap('15-add-idea',route);}
+              if(name==='12-login'){await page.getByRole('tab',{name:'Sign up'}).tap();await expect(page.getByRole('tab',{name:'Sign up'})).toHaveAttribute('aria-selected','true');await snap('13-signup',route);}
+              if(name==='14-discover'){await page.getByRole('tab',{name:'Add Idea'}).tap();await expect(page.getByRole('tab',{name:'Add Idea'})).toHaveAttribute('aria-selected','true');await snap('15-add-idea',route);}
             });
             console.log('PAGE_ERRORS '+JSON.stringify(errors));
             await writeFile(output+'/manifest.json',JSON.stringify({phase,revision:expected,model,engine,runtime,info,errors},null,2));
