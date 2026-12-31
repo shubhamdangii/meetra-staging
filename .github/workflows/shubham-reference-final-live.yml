@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 2da9baa5fc6fb57bd712f785d07457984b7111b7
+          ref: 74e1379ed0e6dccb8f0a055b30d17e3792516861
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
         working-directory: web
         env:
           ENGINE: ${{ matrix.browser }}
-          EXPECTED_REVISION: 2da9baa5fc6fb57bd712f785d07457984b7111b7
+          EXPECTED_REVISION: 74e1379ed0e6dccb8f0a055b30d17e3792516861
           PHASE: followup
         run: |
           mkdir -p "$RUNNER_TEMP/more-plans-live"
