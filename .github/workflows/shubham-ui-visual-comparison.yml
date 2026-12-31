@@ -1,4 +1,4 @@
-name: Read-only normal staging page screenshots (before)
+name: Read-only normal staging page screenshots (after)
 on:
   push:
     branches: [qa/shubham-ui-visual-comparison-20261231]
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8552922bc21fb47430d037be07616e174443a976
+          ref: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,8 +30,8 @@ jobs:
         working-directory: web
         env:
           ENGINE: ${{ matrix.browser }}
-          PHASE: before
-          EXPECTED_REVISION: 8552922bc21fb47430d037be07616e174443a976
+          PHASE: after
+          EXPECTED_REVISION: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
         run: |
           npx playwright install --with-deps chromium webkit
           mkdir -p "$RUNNER_TEMP/staging-screens"
@@ -46,8 +46,13 @@ jobs:
           const browser=await (engine==='chromium'?chromium:webkit).launch();
           const ctx=await browser.newContext({...devices[model],reducedMotion:'reduce',serviceWorkers:'block'});
           const info=[], errors=[];
-          const response=await ctx.request.get(base+'ui-version.txt?capture='+Date.now(),{timeout:30000});
-          if(!response.ok()||(await response.text()).trim()!==expected)throw Error('Public version does not match required '+expected);
+          let confirmed=false;
+          for(let attempt=0;attempt<80;attempt++){
+            const response=await ctx.request.get(base+'ui-version.txt?capture='+Date.now(),{timeout:30000}).catch(()=>null);
+            if(response?.ok()&&(await response.text()).trim()===expected){confirmed=true;break;}
+            await new Promise(resolve=>setTimeout(resolve,15000));
+          }
+          if(!confirmed)throw Error('Public version does not match required '+expected);
           let page=await ctx.newPage();
           const observe=()=>page.on('pageerror',err=>errors.push(err.message));observe();
           const go=async route=>{
@@ -91,6 +96,9 @@ jobs:
             await snap('05-city-jaipur','');
             await go('events/');
             await expect(page.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            const cityEventLinks=await page.locator('a[href*="/event/?id="]').evaluateAll(els=>els.map(e=>e.getAttribute('href')||''));
+            console.log('JAIPUR EXPLORE | '+JSON.stringify(cityEventLinks));
+            if(cityEventLinks.some(h=>/-(?:ahmedabad|bhilwara)-\d/.test(h)))throw Error('Jaipur Explore includes another city event');
             await snap('06-jaipur-explore','events/');
             await go('');
             await expect(page.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
@@ -99,6 +107,21 @@ jobs:
             await dialog.locator('[data-city="ahmedabad"]').tap();
             await expect(page.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar/);
             await expect(page.locator('#around-city')).toContainText(/Ahmedabad|Gandhinagar/,{timeout:25000});
+            await page.locator('header .city-btn').tap();
+            dialog=page.getByRole('dialog',{name:'Choose your city'});
+            await dialog.locator('[data-city="bhilwara"]').tap();
+            await expect(page.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await expect(page.locator('#around-city')).toContainText('Bhilwara',{timeout:25000});
+            await go('events/');
+            await expect(page.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await go('');
+            await expect(page.locator('header .city-btn')).toContainText('Bhilwara',{timeout:25000});
+            await page.locator('header .city-btn').tap();
+            dialog=page.getByRole('dialog',{name:'Choose your city'});
+            await dialog.locator('[data-city="ahmedabad"]').tap();
+            await expect(page.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar/);
+            await expect(page.locator('#around-city')).toContainText(/Ahmedabad|Gandhinagar/,{timeout:25000});
+            console.log('CITY PASS | Jaipur, Bhilwara, Ahmedabad/Gandhinagar, persisted across Explore and home');
             await snap('01-home','');await section('02-landing-carousel','','#deck');
             await section('07-home-tickets','','#weekly-schedule');
             await section('08-footer','','footer.site-footer');
@@ -124,12 +147,15 @@ jobs:
             });
             console.log('PAGE_ERRORS '+JSON.stringify(errors));
             await writeFile(output+'/manifest.json',JSON.stringify({phase,revision:expected,model,engine,runtime,info,errors},null,2));
+            const final=await ctx.request.get(base+'ui-version.txt?capture='+Date.now(),{timeout:30000});
+            if(!final.ok()||(await final.text()).trim()!==expected)throw Error('Public revision changed during capture');
+            if(info.length!==35||info.some(x=>x.error)||errors.length)throw Error('Incomplete or errorful public captures; review manifest');
           } finally{await browser.close();}
           JS
           node capture-ui-visual.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: staging-before-screens-${{ matrix.browser }}
+          name: staging-after-screens-${{ matrix.browser }}
           path: ${{ runner.temp }}/staging-screens
           if-no-files-found: error
