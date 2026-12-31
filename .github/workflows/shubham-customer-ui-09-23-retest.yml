@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8deefc1be55755725ea3b57ff41742abefd857f3
+          ref: 092e4d8fdb477eadb625f449ba9bf509d6e13520
           persist-credentials: false
       - name: Ensure UI sources unchanged from exact staging export
         run: |
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8deefc1be55755725ea3b57ff41742abefd857f3
+          ref: 092e4d8fdb477eadb625f449ba9bf509d6e13520
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
