@@ -54,7 +54,7 @@ jobs:
         run: |
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/phone-screenshots"
           failed=0
-          node scripts/ui-ux-phone-device.mjs --homepage-only || failed=1
+          UI_AUDIT_CHECK='Actual device properties' node scripts/ui-ux-phone-device.mjs --homepage-only || failed=1
           node scripts/published-phone-smoke.cjs || failed=1
           exit "$failed"
       - uses: actions/upload-artifact@v4

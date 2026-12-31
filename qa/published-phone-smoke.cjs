@@ -19,10 +19,10 @@ const base='https://shubhamdangii.github.io/meetra-staging/';
     const res=await p.goto(base+path,{waitUntil:'domcontentloaded',timeout:45000});assert.ok(res?.ok(),'HTTP response '+res?.status());
     await p.locator('#main').waitFor({state:'visible',timeout:20000});
     await p.evaluate(()=>document.fonts.ready);
-    const geometry=await p.evaluate(()=>({inner:innerWidth,scroll:document.documentElement.scrollWidth,ua:navigator.userAgent,touch:navigator.maxTouchPoints,dpr:devicePixelRatio}));
-    assert.equal(geometry.inner,profile.viewport.width);assert.ok(geometry.scroll<=geometry.inner+1,'Horizontal overflow '+JSON.stringify(geometry));assert.ok(geometry.touch>0);
+    const geometry=await p.evaluate(()=>({inner:innerWidth,scroll:document.documentElement.scrollWidth,ua:navigator.userAgent,touch:navigator.maxTouchPoints,dpr:devicePixelRatio,coarse:matchMedia('(pointer:coarse)').matches,hover:matchMedia('(hover:none)').matches}));
+    assert.equal(geometry.inner,profile.viewport.width);assert.ok(geometry.scroll<=geometry.inner+1,'Horizontal overflow '+JSON.stringify(geometry));assert.ok(geometry.coarse&&geometry.hover&&geometry.dpr>=2);if(!safari)assert.ok(geometry.touch>0);
     await p.screenshot({path:process.env.UI_AUDIT_SCREENSHOT_DIR+'/public-'+(path.replace('/','')||'home')+'.png',timeout:45000});
-    if(!path){const footer=p.locator('footer.site-footer');await footer.scrollIntoViewIfNeeded({timeout:15000});await p.screenshot({path:process.env.UI_AUDIT_SCREENSHOT_DIR+'/public-footer.png',timeout:45000});}
+    if(!path){await p.evaluate(()=>{window.__qaTouch=[];for(const type of ['touchstart','touchend'])document.addEventListener(type,e=>window.__qaTouch.push(e.type),{capture:true,passive:true});});await p.locator('header .city-btn').tap();await p.getByRole('dialog',{name:'Choose your city'}).waitFor({state:'visible',timeout:10000});const touch=await p.evaluate(()=>window.__qaTouch);assert.ok(touch.includes('touchstart')&&touch.includes('touchend'));console.log('PUBLIC TOUCH EVENTS | '+JSON.stringify(touch));await p.reload({waitUntil:'domcontentloaded'});const footer=p.locator('footer.site-footer');await footer.scrollIntoViewIfNeeded({timeout:15000});await p.screenshot({path:process.env.UI_AUDIT_SCREENSHOT_DIR+'/public-footer.png',timeout:45000});}
     assert.deepEqual(errors,[],'Uncaught page errors');console.log('PUBLIC PASS | '+(path||'home')+' | '+JSON.stringify(geometry));
    }catch(e){failures.push(path||'home');console.log('PUBLIC FAIL | '+(path||'home')+' | '+e.message);}
    finally{await p.close();}
