@@ -1,0 +1,65 @@
+name: Mobile device-profile QA (no deploy)
+on:
+  push:
+    branches: [qa/shubham-mobile-device-matrix-20261231]
+    paths: ['.github/workflows/mobile-device-qa.yml', 'qa/mobile-device-profile.cjs', 'qa/published-phone-smoke.cjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 6d4f6f30b6beb66b530fc701671dfbde6b4b826b
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: source/web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: source/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 52953822459
+          github-token: ${{ github.token }}
+          path: source/web/build-artifact
+      - name: Install official browser and prepare exact candidate
+        working-directory: source/web
+        run: |
+          npx playwright install --with-deps ${{ matrix.engine }}
+          mkdir -p out "${RUNNER_TEMP}/phone-screenshots"
+          tar -xf build-artifact/artifact.tar -C out
+          node ../../qa/mobile-device-profile.cjs
+          cp ../../qa/published-phone-smoke.cjs scripts/published-phone-smoke.cjs
+      - name: Mobile-only candidate regression and public staging read-only smoke
+        working-directory: source/web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          UI_AUDIT_SERVE: '1'
+          UI_AUDIT_BROWSER: ${{ matrix.engine }}
+        run: |
+          export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/phone-screenshots"
+          failed=0
+          node scripts/ui-ux-phone-device.mjs --homepage-only || failed=1
+          node scripts/published-phone-smoke.cjs || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-device-${{ matrix.engine }}-evidence
+          path: ${{ runner.temp }}/phone-screenshots
+          if-no-files-found: error
