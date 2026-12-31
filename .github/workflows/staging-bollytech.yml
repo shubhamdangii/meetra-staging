@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 55db46f76cb7b2eaca5f7929daec5688f3daadbd
+          ref: 29bfa8bc36b03582343405e08758423bb807c806
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 55db46f76cb7b2eaca5f7929daec5688f3daadbd
+          ref: 29bfa8bc36b03582343405e08758423bb807c806
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 55db46f76cb7b2eaca5f7929daec5688f3daadbd
+          ref: 29bfa8bc36b03582343405e08758423bb807c806
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
