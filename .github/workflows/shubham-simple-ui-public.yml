@@ -1,8 +1,8 @@
 name: Live simpler customer UI, ownership and mobile city verification
 on:
   push:
-    branches: [qa/shubham-simple-ui-public-20270101]
-    paths: ['.github/workflows/shubham-simple-ui-public.yml']
+    branches: [qa/shubham-simple-ui-gst-public-20270101]
+    paths: ['.github/workflows/shubham-simple-ui-gst-public.yml']
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: dd0cc947903c64a8e5898cdb66e42486cedcf334
+          ref: 1c8e798d99d57fb195d61761efa0d1678ebcb4b5
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,8 +30,8 @@ jobs:
         working-directory: web
         env:
           ENGINE: ${{ matrix.browser }}
-          EXPECTED_REVISION: dd0cc947903c64a8e5898cdb66e42486cedcf334
-          PHASE: simple-ui
+          EXPECTED_REVISION: 1c8e798d99d57fb195d61761efa0d1678ebcb4b5
+          PHASE: simple-ui-gst
         run: |
           mkdir -p "$RUNNER_TEMP/more-plans-live"
           npx playwright install --with-deps "${ENGINE}"
@@ -174,14 +174,25 @@ jobs:
             await loginFooter.scrollIntoViewIfNeeded();
             await expect(loginFooter).toHaveCSS('margin-top','0px');
             await expect(loginFooter).toHaveCSS('border-top-width','0px');
+            await expect(loginFooter).toContainText('08GQAPD3586E1ZW');
             expect(await p.evaluate(()=>Math.abs(document.querySelector('#main').getBoundingClientRect().bottom-document.querySelector('footer.site-footer').getBoundingClientRect().top))).toBeLessThan(2);
             await loginFooter.screenshot({path:out+'/joined-login-footer.png',animations:'disabled'});
             for(const legalPath of ['about/','contact/','terms/','safety/']){
               await p.goto(base+legalPath,{waitUntil:'domcontentloaded'});
-              await expect(p.locator('#main')).toContainText('operated by Shubham');
-              await expect(p.locator('#main')).not.toContainText(/\\bakash\\b/i);
+              await expect(p.locator('#main')).toContainText('operated by Shubham Dangi');
+              await expect(p.locator('#main')).not.toContainText(/akash/i);
+              await expect(p.locator('footer.site-footer')).toContainText('08GQAPD3586E1ZW');
+              if(legalPath==='contact/'||legalPath==='terms/'){
+                const identity=p.getByRole('region',{name:'Registered business details'});
+                await expect(identity).toContainText('Minglos');
+                await expect(identity).toContainText('Shubham Dangi');
+                await expect(identity).toContainText('Proprietorship');
+                await expect(identity).toContainText('08GQAPD3586E1ZW');
+                await expect(identity).toContainText('Bhilwara, Rajasthan 311001');
+                await identity.screenshot({path:out+'/registered-business-'+legalPath.replace('/','')+'.png',animations:'disabled',scale:'css'});
+              }
             }
-            manifest.simpleCustomer='pass';manifest.publicOperator='Shubham';
+            manifest.simpleCustomer='pass';manifest.publicOperator='Shubham Dangi';manifest.gstin='08GQAPD3586E1ZW';
 
             manifest.chrome='pass';manifest.consoleMessages=consoleMessages;manifest.runtimeErrors=runtimeErrors;
 
@@ -198,6 +209,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-more-plans-simple-ui-${{ matrix.browser }}
+          name: live-more-plans-simple-ui-gst-${{ matrix.browser }}
           path: ${{ runner.temp }}/more-plans-live
           if-no-files-found: error
