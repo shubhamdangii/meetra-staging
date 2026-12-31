@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8429185f425431f5d7c87e3a6c299ee1ba57b37c
+          ref: 2adcdf1fe12ff6dcaae40047fcd4c33f0fa4e2cd
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8429185f425431f5d7c87e3a6c299ee1ba57b37c
+          ref: 2adcdf1fe12ff6dcaae40047fcd4c33f0fa4e2cd
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 8429185f425431f5d7c87e3a6c299ee1ba57b37c
+          ref: 2adcdf1fe12ff6dcaae40047fcd4c33f0fa4e2cd
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -166,8 +166,10 @@ jobs:
           tar -xf build-artifact/artifact.tar -C out
           npx playwright install --with-deps chromium webkit
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/landing-screenshots"
-          node scripts/ui-ux-audit.mjs --homepage-only
-          UI_AUDIT_BROWSER=webkit node scripts/ui-ux-audit.mjs --landing-only
+          failed=0
+          node scripts/ui-ux-audit.mjs --homepage-only || failed=1
+          UI_AUDIT_BROWSER=webkit node scripts/ui-ux-audit.mjs --landing-only || failed=1
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
