@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -174,7 +174,7 @@ jobs:
         run: |
           mkdir -p out "${RUNNER_TEMP}/landing-screenshots"
           tar -xf build-artifact/artifact.tar -C out
-          test "$(cat out/ui-version.txt)" = "d639b49abbe157456744808df137cb34eea3e61f"
+          test "$(cat out/ui-version.txt)" = "c9d7ba62aac355190d6d4a539efdedd8e68dcbdb"
           npx playwright install --with-deps chromium webkit
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/landing-screenshots"
           node scripts/ui-ux-audit.mjs
@@ -199,7 +199,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -219,7 +219,7 @@ jobs:
           npx playwright install --with-deps ${{ matrix.engine }}
           mkdir -p out "${RUNNER_TEMP}/phone-screenshots"
           tar -xf build-artifact/artifact.tar -C out
-          test "$(cat out/ui-version.txt)" = "d639b49abbe157456744808df137cb34eea3e61f"
+          test "$(cat out/ui-version.txt)" = "c9d7ba62aac355190d6d4a539efdedd8e68dcbdb"
           node ../../qa/akash-combined-ui-login-phone.cjs
           node --check scripts/ui-ux-phone-device.mjs
       - name: Full phone-profile regression including native Login tap
@@ -248,7 +248,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -293,7 +293,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: d639b49abbe157456744808df137cb34eea3e61f
+          ref: c9d7ba62aac355190d6d4a539efdedd8e68dcbdb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -314,7 +314,7 @@ jobs:
         run: |
           mkdir -p out "${RUNNER_TEMP}/more-plans-screens"
           tar -xf build-artifact/artifact.tar -C out
-          test "$(cat out/ui-version.txt)" = "d639b49abbe157456744808df137cb34eea3e61f"
+          test "$(cat out/ui-version.txt)" = "c9d7ba62aac355190d6d4a539efdedd8e68dcbdb"
           npx playwright install --with-deps ${{ matrix.browser }}
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/more-plans-screens"
           node scripts/ui-ux-audit.mjs
