@@ -1,0 +1,132 @@
+name: Read-only normal staging page screenshots (before)
+on:
+  push:
+    branches: [qa/shubham-ui-visual-comparison-20261231]
+    paths: ['.github/workflows/shubham-ui-visual-comparison.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 8552922bc21fb47430d037be07616e174443a976
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - name: Capture exact public stage, no account or data changes
+        working-directory: web
+        env:
+          ENGINE: ${{ matrix.browser }}
+          PHASE: before
+          EXPECTED_REVISION: 8552922bc21fb47430d037be07616e174443a976
+        run: |
+          npx playwright install --with-deps chromium webkit
+          mkdir -p "$RUNNER_TEMP/staging-screens"
+          cat > capture-ui-visual.mjs <<'JS'
+          import {chromium,webkit,devices,expect} from '@playwright/test';
+          import {writeFile} from 'node:fs/promises';
+          const engine=process.env.ENGINE, phase=process.env.PHASE;
+          const base='https://shubhamdangii.github.io/meetra-staging/';
+          const output=process.env.RUNNER_TEMP+'/staging-screens';
+          const expected=process.env.EXPECTED_REVISION;
+          const model=engine==='chromium'?'Pixel 7':'iPhone 13';
+          const browser=await (engine==='chromium'?chromium:webkit).launch();
+          const ctx=await browser.newContext({...devices[model],reducedMotion:'reduce',serviceWorkers:'block'});
+          const info=[], errors=[];
+          const response=await ctx.request.get(base+'ui-version.txt?capture='+Date.now(),{timeout:30000});
+          if(!response.ok()||(await response.text()).trim()!==expected)throw Error('Public version does not match required '+expected);
+          const page=await ctx.newPage();
+          page.on('pageerror',err=>errors.push(err.message));
+          const go=async route=>{
+            const r=await page.goto(new URL(route,base).href,{waitUntil:'domcontentloaded',timeout:30000});
+            if(!r?.ok())throw Error('HTTP '+r?.status()+' '+route);
+            await page.locator('#main').waitFor({state:'visible',timeout:25000});
+            await page.waitForLoadState('load',{timeout:25000}).catch(()=>{});
+            await page.evaluate(()=>Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,4000))]));
+          };
+          const snap=async (name, route, detail='viewport')=>{
+            const file=name+'.png';
+            await page.screenshot({path:output+'/'+file,animations:'disabled',caret:'hide',timeout:60000});
+            info.push({phase,name,route,detail,file,model,engine,revision:expected,viewport:page.viewportSize(),url:page.url()});
+            console.log('CAPTURE | '+name+' | '+page.url());
+          };
+          const section=async (name,route,selector)=>{
+            const el=page.locator(selector).first();
+            if(await el.count()&&await el.isVisible()){
+              await el.evaluate(e=>e.scrollIntoView({block:'start',behavior:'instant'}));
+              await snap(name,route,'section '+selector);
+            } else console.log('NOT VISIBLE | '+name+' '+selector);
+          };
+          const attempt=async(name,fn)=>{
+            try{await fn()}catch(e){info.push({phase,name,error:String(e.message).slice(0,500)});console.log('CAPTURE FAILED | '+name+' | '+e.message.slice(0,500))}
+          };
+          try{
+            await go('');
+            const runtime=await page.evaluate(()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,touch:navigator.maxTouchPoints,coarse:matchMedia('(pointer:coarse)').matches,hover:matchMedia('(hover:none)').matches,ua:navigator.userAgent}));
+            console.log('DEVICE '+JSON.stringify(runtime));
+            await expect(page.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar|Jaipur|Bhilwara/,{timeout:25000});
+            await page.locator('header .city-btn').tap();
+            let dialog=page.getByRole('dialog',{name:'Choose your city'});
+            await expect(dialog).toBeVisible();await snap('03-city-picker','');
+            await dialog.getByRole('searchbox',{name:'Search city'}).fill('Jaipur');
+            await expect(dialog.locator('.mg-city-card')).toHaveCount(1);
+            await snap('04-city-search','');
+            await dialog.locator('[data-city="jaipur"]').tap();
+            await expect(page.locator('header .city-btn')).toContainText('Jaipur');
+            await expect(page.locator('#around-city')).toContainText('Jaipur',{timeout:25000});
+            await snap('05-city-jaipur','');
+            await go('events/');
+            await expect(page.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            await snap('06-jaipur-explore','events/');
+            await go('');
+            await expect(page.locator('header .city-btn')).toContainText('Jaipur',{timeout:25000});
+            await page.locator('header .city-btn').tap();
+            dialog=page.getByRole('dialog',{name:'Choose your city'});
+            await dialog.locator('[data-city="ahmedabad"]').tap();
+            await expect(page.locator('header .city-btn')).toContainText(/Ahmedabad|Gandhinagar/);
+            await expect(page.locator('#around-city')).toContainText(/Ahmedabad|Gandhinagar/,{timeout:25000});
+            await snap('01-home','');await section('02-landing-carousel','','#deck');
+            await section('07-home-tickets','','#weekly-schedule');
+            await section('08-footer','','footer.site-footer');
+            const rows=[
+              ['09-explore','events/'],['10-event-detail','event/?id=x986-ahmedabad-20270101'],
+              ['12-login','login/'],['14-discover','swipe/'],['16-city-directory','meetups/'],
+              ['17-profile-guest','profile/'],['18-your-plans','saved/'],['19-past-events','past/'],
+              ['20-photo-diary','past/?diary=x1022-bhilwara-20261206'],['21-event-photos-guest','event-photos/?id=x1022-bhilwara-20261206'],
+              ['22-games','games/'],['23-online-rooms','play/'],['24-secret-santa','santa/'],
+              ['25-guides','guides/'],['26-guide-article','guides/first-solo-meetup/'],
+              ['27-about','about/'],['28-partners','partners/'],['29-host-directory','hosts/'],
+              ['30-terms','terms/'],['31-privacy','privacy/'],['32-refunds','refunds/'],
+              ['33-delivery','delivery/'],['34-contact','contact/'],['35-safety','safety/']
+            ];
+            for(const [name,route] of rows)await attempt(name,async()=>{
+              await go(route);
+              await snap(name,route);
+              if(name==='10-event-detail')await section('11-booking-form',route,'#book');
+              if(name==='12-login'){await page.getByRole('tab',{name:'Sign up'}).tap();await snap('13-signup',route);}
+              if(name==='14-discover'){await page.getByRole('tab',{name:'Add Idea'}).tap();await snap('15-add-idea',route);}
+            });
+            console.log('PAGE_ERRORS '+JSON.stringify(errors));
+            await writeFile(output+'/manifest.json',JSON.stringify({phase,revision:expected,model,engine,runtime,info,errors},null,2));
+          } finally{await browser.close();}
+          JS
+          node capture-ui-visual.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-before-screens-${{ matrix.browser }}
+          path: ${{ runner.temp }}/staging-screens
+          if-no-files-found: error
