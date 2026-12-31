@@ -12,7 +12,7 @@ const base='https://shubhamdangii.github.io/meetra-staging/';
   console.log('PUBLIC STAGING VERSION | '+version+' | '+model);
   await ctx.routeWebSocket('**/*',ws=>ws.close());
   await ctx.route('**/*',r=>{const url=new URL(r.request().url());return ['GET','HEAD','OPTIONS'].includes(r.request().method())&&(url.origin===new URL(base).origin||url.hostname==='xzpujadspyhrtassekkd.supabase.co')?r.continue():r.abort();});
-  for(const path of ['', 'explore/','saved/','meetups/','games/']){
+  for(const path of ['', 'events/','saved/','meetups/','games/']){
    const p=await ctx.newPage(); const errors=[];
    p.on('pageerror',e=>errors.push(e.message));
    try{
