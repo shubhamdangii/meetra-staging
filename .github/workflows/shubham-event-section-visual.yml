@@ -1,0 +1,91 @@
+name: Event detail section visual comparison from exact staging exports
+on:
+  push:
+    branches: [qa/shubham-ui-visual-comparison-20261231]
+    paths: ['.github/workflows/shubham-event-section-visual.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: before
+            run: 52917149680
+            revision: 8552922bc21fb47430d037be07616e174443a976
+          - phase: after
+            run: 52979703552
+            revision: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+      - name: Verify exact revision and capture local fixtures
+        working-directory: web
+        env:
+          EXPECTED_REVISION: ${{ matrix.revision }}
+          UI_AUDIT_SERVE: '1'
+          CAPTURE_DIR: ${{ runner.temp }}/fixture-captures
+        run: |
+          mkdir -p out "$CAPTURE_DIR"
+          tar -xf ../artifact/artifact.tar -C out
+          test "$(tr -d '\r\n' < out/ui-version.txt)" = "$EXPECTED_REVISION"
+          npx playwright install --with-deps chromium
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ui-ux-audit.mjs").read_text()
+          prefix=p[:p.index("\ntry {\n await check")]
+          start=p.index(" async function plansContext")
+          end=p.index("\n for(const [width,touch]",start)
+          Path("scripts/.fixture-capture.mjs").write_text(prefix+p[start:end])
+          PY
+          cat >> scripts/.fixture-capture.mjs <<'JS'
+          const dest=process.env.CAPTURE_DIR;
+          const ctx=await context(390,true,true,1,'event-detail');
+          try{
+           const p=await ctx.newPage();await p.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
+           const response=await p.goto(new URL('event/?id=ui-audit-demo-985',base).href,{waitUntil:'domcontentloaded'});assert.ok(response?.ok());
+           await p.getByRole('heading',{name:'Board Games & Chai',exact:true}).waitFor({state:'visible',timeout:25000});
+           await p.waitForLoadState('networkidle',{timeout:15000}).catch(()=>{});await p.evaluate(()=>document.fonts.ready);
+           const shot=async(name,locator,expand=false)=>{
+            try{
+             await locator.waitFor({state:'visible',timeout:10000});if(expand&&await locator.evaluate(el=>el.tagName==='SUMMARY'&&!el.parentElement.open))await locator.click();
+             await locator.evaluate(el=>el.scrollIntoView({behavior:'instant',block:'start'}));
+             await p.screenshot({path:dest+'/'+name+'.png',animations:'disabled'});
+             console.log('CAPTURE',name);
+            }catch(e){console.log('UNAVAILABLE',name,String(e.message).slice(0,180))}
+           };
+           await shot('booking',p.locator('#book'));
+           const agenda=p.locator('#unfolds summary').or(p.locator('#unfolds h2')).or(p.locator('#unfolds h3')).first();
+           await shot('itinerary',agenda,true);
+           await shot('venue',p.locator('#where').first());
+           await shot('more-plans',p.getByText('More plans to try',{exact:true}).first(),true);
+          }finally{await ctx.close();await browser.close();server?.close()}
+          JS
+          node scripts/.fixture-capture.mjs | tee "$CAPTURE_DIR/capture.log"
+          printf '%s\n' "$EXPECTED_REVISION" > "$CAPTURE_DIR/revision.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: event-sections-${{ matrix.phase }}
+          path: ${{ runner.temp }}/fixture-captures
+          retention-days: 14
