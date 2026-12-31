@@ -1,0 +1,63 @@
+name: Akash Login full phone-device QA (no deploy)
+on:
+  push:
+    branches: [qa/akash-login-phone-profile-20261231]
+    paths: ['.github/workflows/akash-login-phone-qa.yml', 'qa/akash-login-phone-profile.cjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 6bce11655d84a970591672e0d4e19a3d5f6f9bb6
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: source/web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: source/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 52955255230
+          github-token: ${{ github.token }}
+          path: source/web/build-artifact
+      - name: Install official browser and prepare exact candidate
+        working-directory: source/web
+        run: |
+          npx playwright install --with-deps ${{ matrix.engine }}
+          mkdir -p out "${RUNNER_TEMP}/phone-screenshots"
+          tar -xf build-artifact/artifact.tar -C out
+          test "$(cat out/ui-version.txt)" = "6bce11655d84a970591672e0d4e19a3d5f6f9bb6"
+          node ../../qa/akash-login-phone-profile.cjs
+          node --check scripts/ui-ux-phone-device.mjs
+      - name: Full phone-profile regression including native Login tap
+        working-directory: source/web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          UI_AUDIT_SERVE: '1'
+          UI_AUDIT_BROWSER: ${{ matrix.engine }}
+        run: |
+          export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/phone-screenshots"
+          node scripts/ui-ux-phone-device.mjs --homepage-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: akash-login-phone-${{ matrix.engine }}-evidence
+          path: ${{ runner.temp }}/phone-screenshots
+          if-no-files-found: error
