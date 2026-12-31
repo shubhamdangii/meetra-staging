@@ -1,8 +1,8 @@
 name: Live simpler customer UI, ownership and mobile city verification
 on:
   push:
-    branches: [qa/shubham-simple-ui-gst-public-20270101]
-    paths: ['.github/workflows/shubham-simple-ui-gst-public.yml']
+    branches: [qa/shubham-simple-ui-public-20270101]
+    paths: ['.github/workflows/shubham-simple-ui-public.yml']
 permissions:
   contents: read
 jobs:
