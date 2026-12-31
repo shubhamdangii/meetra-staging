@@ -1,4 +1,4 @@
-name: Live normal staging More Plans visual proof (first release)
+name: Live normal staging More Plans visual proof (first release, settled geometry)
 on:
   push:
     branches: [qa/shubham-ui-visual-comparison-20261231]
@@ -31,7 +31,7 @@ jobs:
         env:
           ENGINE: ${{ matrix.browser }}
           EXPECTED_REVISION: a67b6f97f786f3ac4785ce6e5af53dcafe508f25
-          PHASE: initial
+          PHASE: initial-stable
         run: |
           mkdir -p "$RUNNER_TEMP/more-plans-live"
           npx playwright install --with-deps "${ENGINE}"
@@ -63,6 +63,9 @@ jobs:
             await card.waitFor({state:'visible',timeout:25000});
             await related.evaluate(e=>e.scrollIntoView({behavior:'instant',block:'start'}));
             await p.evaluate(()=>document.fonts.ready);
+            await expect.poll(()=>card.evaluate(e=>Number(getComputedStyle(e).opacity)>=0.99&&Math.abs(e.getBoundingClientRect().width-e.offsetWidth)<0.8),{timeout:20000}).toBe(true);
+            await card.locator('img.photo').first().evaluate(async i=>{i.loading='eager';await i.decode().catch(()=>{});}).catch(()=>{});
+            await p.waitForTimeout(350);
             await p.screenshot({path:out+'/more-plans.png',animations:'disabled'});
             const geom=await card.evaluate(e=>({card:e.getBoundingClientRect().width,grid:e.parentElement.getBoundingClientRect().width,poster:e.querySelector('.poster').getBoundingClientRect().width,body:e.querySelector('.card-body').getBoundingClientRect().width}));
             if(!await check())throw Error('Version changed during capture');
@@ -74,6 +77,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-more-plans-initial-${{ matrix.browser }}
+          name: live-more-plans-initial-stable-${{ matrix.browser }}
           path: ${{ runner.temp }}/more-plans-live
           if-no-files-found: error
