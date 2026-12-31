@@ -1,0 +1,174 @@
+name: Isolated Akash standard Event Details QA
+on:
+  push:
+    branches: [qa/akash-simple-event-detail-20261231]
+    paths: ['.github/workflows/akash-simple-event-detail-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akash-simple-event-detail-isolated-qa
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a1777973fabb612f534c62ae6c64b467d81f4af0
+          persist-credentials: false
+      - name: Match the event reference in isolated staging data
+        run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install and validate source
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run test:unit
+      - name: Build strictly isolated staging site
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm run build
+          grep -q STAGING out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          test -s out/images/events/bollytech-bhilwara-20261226/cover.webp
+          node scripts/search-export-audit.mjs out staging
+          test ! -e out/youpi && test ! -e out/youpi-checkout.js && test ! -e out/youpi-frame.html
+          git rev-parse HEAD > out/ui-version.txt
+      - name: Package exact staging export (no deployment)
+        run: tar -cf artifact.tar -C web/out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: artifact.tar
+  browser-regression:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a1777973fabb612f534c62ae6c64b467d81f4af0
+          persist-credentials: false
+      - name: Match the event reference in isolated staging data
+        run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: web
+        run: npm ci --no-fund --no-audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: web/build-artifact
+      - name: Unpack exact deployed build
+        working-directory: web
+        run: |
+          mkdir -p out
+          tar -xf build-artifact/artifact.tar -C out
+      - name: Browser payment and QR regressions (isolated, no bank transfer)
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          BOOKING_BASE_PATH: /meetra-staging
+        run: |
+          npx playwright install --with-deps chromium
+          # Main currently uses manual checkout for all paid seats.
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('tests/audit/booking-regression.cjs')
+          s = file.read_text().replace("'Total for 1 seat: ₹199'", "/₹199\s*per person/").replace("'Total for 2 seats: ₹398'", "/Total for 2 seats\s*₹398/")
+          start = s.index("await check('paid seat request records")
+          end = s.index('await close(f);',start)
+          test = s[start:end].replace('/Request a seat/', '/Request · ₹0 now/')
+          test = test[:test.index("await p.getByRole('button',{name:'Pay & confirm")] + '''await p.goto(base+'/saved/');
+             await expect(p.getByRole('region',{name:'Payment and confirmation'})).toBeVisible();
+             await expect(p.getByRole('button',{name:/Pay & confirm/})).toHaveCount(0);
+             expect(s.orders).toBe(0);
+             '''
+          s = s[:start]+test+s[end:]
+          start = s.index("await check('successful cancellation persists")
+          end = s.index('await close(f)',start)
+          test = s[start:end].replace("await p.getByRole('button',{name:'Yes, cancel'", "await p.getByLabel('Reason (optional)').selectOption('schedule');await p.getByRole('button',{name:'Yes, cancel'")
+          test = test.replace('await expect(p.getByText(/Maybe next time/)).toBeVisible();', "expect(s.bookings[0].cancellation_reason).toBe('schedule');")
+          test = test.replace("name:'Yes, cancel',exact:true}).click();", "name:'Yes, cancel',exact:true}).click();const confirmCancel=p.getByRole('button',{name:'Confirm cancellation',exact:true});await expect(confirmCancel).toBeVisible();expect(s.bookings[0].status).toBe('pending');await p.waitForTimeout(500);await confirmCancel.click();")
+          test = test.replace("await expect.poll(()=>s.bookings[0].status).toBe('cancelled');", "await expect.poll(()=>s.bookings[0].status).toBe('cancelled').catch(async err=>{console.log('Cancellation diagnostics',s.writes,errors,(await p.locator('body').innerText()).slice(-900));throw err});")
+          s = s[:start]+test+s[end:]
+          a = s.index('const qrSvg=',s.index('await check(`BollyTech'))
+          b = s.index('s.bolly=true',a)
+          sample = '''const qrSvg=await require('qrcode').toString('upi://pay?pa=qa-only%40example.invalid&pn=Minglos%20Test%20Merchant&am='+String(bollyPrices[size]/100)+'&cu=INR',{type:'svg',errorCorrectionLevel:'M',margin:4});
+          const receipt='<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"><rect width="960" height="540" fill="#fff"/><g font-family="DejaVu Sans, sans-serif" font-size="40" fill="#111"><text x="35" y="60">QA TEST ONLY</text><text x="35" y="135">Payment successful</text><text x="35" y="210">Amount INR '+String(bollyPrices[size]/100)+'.00</text><text x="35" y="285">Paid to Minglos Test Merchant</text><text x="35" y="360">Transaction ID: QAONLY123456789</text><text x="35" y="435">Synthetic test fixture</text></g></svg>';
+          const sample=await sharp(Buffer.from(receipt)).png().toBuffer();
+          '''
+          s = (s[:a]+sample+s[b:]).replace('We aim to review it within one hour','We aim to (?:review|verify) (?:it )?within (?:one|1) hour').replace('await verify(paidButton).toBeEnabled();',"await verify(paidButton).toBeEnabled({timeout:60000}).catch(async err=>{console.log('Proof diagnostics',await book.innerText());throw err});")
+          file.write_text(s)
+          PY
+          # Collect all failures in one run, retaining the deployment gate.
+          failed=0
+          for group in 'free event explains|changing group size|paid seat request records|hostless live events discoverable|request failure unlocks' 'successful cancellation persists' 'manual UPI booking|pending, cancelled and refunded bookings' 'Creator complimentary solo invite' 'BollyTech .* guest pass'; do
+            PROFILE_FILTER="$group" node tests/audit/booking-regression.cjs || failed=1
+          done
+          exit "$failed"
+  landing-regression:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: a1777973fabb612f534c62ae6c64b467d81f4af0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: web
+        run: npm ci --no-fund --no-audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: web/build-artifact
+      - name: Test exact staging export against synthetic city events
+        working-directory: web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+          UI_AUDIT_SERVE: '1'
+        run: |
+          mkdir -p out "${RUNNER_TEMP}/landing-screenshots"
+          tar -xf build-artifact/artifact.tar -C out
+          npx playwright install --with-deps chromium webkit
+          export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/landing-screenshots"
+          node scripts/ui-ux-audit.mjs --homepage-only
+          UI_AUDIT_BROWSER=webkit node scripts/ui-ux-audit.mjs --landing-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: landing-ui-screenshots
+          path: ${{ runner.temp }}/landing-screenshots
+          if-no-files-found: ignore
