@@ -1,0 +1,44 @@
+name: Read-only WebKit baseline comparison
+on:
+  push:
+    branches: [qa/shubham-customer-ui-09-23-20261231]
+    paths: ['.github/workflows/shubham-ui-webkit-baseline.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 8552922bc21fb47430d037be07616e174443a976
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: web/build-artifact
+          run-id: 52917149680
+          github-token: ${{ github.token }}
+      - name: Reproduce three pre-change search checks without deploying
+        working-directory: web
+        env:
+          UI_AUDIT_BROWSER: webkit
+          UI_AUDIT_SERVE: '1'
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          mkdir -p out
+          tar -xf build-artifact/artifact.tar -C out
+          test "$(cat out/ui-version.txt)" = "8552922bc21fb47430d037be07616e174443a976"
+          npx playwright install --with-deps webkit
+          result=0
+          UI_AUDIT_CHECK="host directory search and city filter visible" node scripts/ui-ux-audit.mjs || result=1
+          UI_AUDIT_CHECK="Game search, mode, player filters and no-result recovery" node scripts/ui-ux-audit.mjs || result=1
+          exit "$result"
