@@ -6,10 +6,31 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: staging-signed-in-photo
+  cancel-in-progress: true
 jobs:
-  signed-in-photo-audit:
+  wait-for-staging:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 30
+    steps:
+      - name: Wait for exact QA-gated staging revision (never production)
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging/ui-version.txt
+          sha=3a0621e4caf5799fe5e2763c92dadc9f6dcde5ae
+          for i in {1..150}; do
+            if [ "$(curl --fail --silent --show-error --max-time 15 "$url?v=$sha-$i" || true)" = "$sha" ]; then
+              echo "Exact staging revision verified."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Staging revision not published; photo audit blocked."
+          exit 1
+  signed-in-photo-audit:
+    needs: wait-for-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     concurrency:
       group: staging-database
       cancel-in-progress: false
@@ -19,19 +40,6 @@ jobs:
           repository: shubhamdangii/meetra
           ref: 40fe30dc0d9cedb9aa624df7ddad8aecf91afe43
           persist-credentials: false
-      - name: Wait for exact QA-gated staging revision (never production)
-        run: |
-          url=https://shubhamdangii.github.io/meetra-staging/ui-version.txt
-          sha=8e5faba8ab195d6f2b235405e41c7124cc6c8c86
-          for i in {1..90}; do
-            if [ "$(curl --fail --silent --show-error --max-time 15 "$url?v=$sha-$i" || true)" = "$sha" ]; then
-              echo "Exact staging revision verified."
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Staging revision not published; photo audit blocked."
-          exit 1
       - uses: actions/setup-node@v4
         with:
           node-version: 24.24.0
@@ -51,7 +59,7 @@ jobs:
           STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
         run: |
           url=https://shubhamdangii.github.io/meetra-staging/ui-version.txt
-          sha=8e5faba8ab195d6f2b235405e41c7124cc6c8c86
+          sha=3a0621e4caf5799fe5e2763c92dadc9f6dcde5ae
           status=0
           for engine in chromium webkit; do
             test "$(curl -fsS "$url?v=$sha-$engine")" = "$sha" || exit 1
