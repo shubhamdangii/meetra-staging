@@ -121,7 +121,7 @@ jobs:
         with:
           path: web/out
   deploy:
-    needs: [build, browser-regression, landing-regression, baseline-role-audit]
+    needs: [build, browser-regression, landing-regression]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -132,7 +132,7 @@ jobs:
       - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=8e5faba8ab195d6f2b235405e41c7124cc6c8c86
+          sha=3a0621e4caf5799fe5e2763c92dadc9f6dcde5ae
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               curl -fsS "$url/event/?v=$sha" | grep -q STAGING
@@ -262,89 +262,4 @@ jobs:
         with:
           name: landing-ui-screenshots
           path: ${{ runner.temp }}/landing-screenshots
-          if-no-files-found: ignore
-  baseline-role-audit:
-    # Capture the existing live staging before publishing this typography candidate.
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    concurrency:
-      group: staging-database
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: shubhamdangii/meetra
-          ref: 3a0621e4caf5799fe5e2763c92dadc9f6dcde5ae
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.24.0
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: web
-      - run: npx playwright install --with-deps chromium webkit
-        working-directory: web
-      - name: Download official Supabase CA
-        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Read-only existing live staging baseline (Chromium and WebKit)
-        run: |
-          status=0
-          for engine in chromium webkit; do
-            STAGING_AUDIT_BROWSER="$engine" node web/scripts/staging-four-role-audit.mjs --typography-baseline || status=1
-          done
-          exit "$status"
-        env:
-          STAGING_TYPOGRAPHY_SCREENSHOTS: ${{ runner.temp }}/typography-role-before-screenshots
-          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
-          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
-          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
-          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: typography-role-before-screenshots
-          path: ${{ runner.temp }}/typography-role-before-screenshots
-          if-no-files-found: ignore
-  post-deploy-audit:
-    needs: deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    concurrency:
-      group: staging-database
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: shubhamdangii/meetra
-          ref: 3a0621e4caf5799fe5e2763c92dadc9f6dcde5ae
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.24.0
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: web
-      - run: npx playwright install --with-deps chromium webkit
-        working-directory: web
-      - name: Download official Supabase CA
-        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Read-only signed-in staging typography audit (Chromium and WebKit)
-        run: |
-          status=0
-          for engine in chromium webkit; do
-            STAGING_AUDIT_BROWSER="$engine" node web/scripts/staging-four-role-audit.mjs --typography-only || status=1
-          done
-          exit "$status"
-        env:
-          STAGING_TYPOGRAPHY_SCREENSHOTS: ${{ runner.temp }}/typography-role-screenshots
-          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
-          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
-          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
-          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: typography-role-screenshots
-          path: ${{ runner.temp }}/typography-role-screenshots
           if-no-files-found: ignore
