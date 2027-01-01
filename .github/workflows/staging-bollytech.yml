@@ -31,7 +31,12 @@ jobs:
         run: |
           npm ci --no-fund --no-audit
           npm run typecheck
-          npm run test:unit
+          # Run the isolated in-memory analytics database regression in CI, too.
+          # No staging or production database credentials are used for this test.
+          pglite_dir="$(mktemp -d "$RUNNER_TEMP/minglos-pglite.XXXXXX")"
+          npm install --prefix "$pglite_dir" --ignore-scripts --no-fund --no-audit --save-exact @electric-sql/pglite@0.3.14
+          test -f "$pglite_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          PGLITE_MODULE="$pglite_dir/node_modules/@electric-sql/pglite/dist/index.js" npm run test:unit
       - name: Check Google provider on the isolated staging Supabase project
         id: staging-google
         env:
