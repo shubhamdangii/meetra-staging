@@ -1,0 +1,46 @@
+name: Staging functionality QA (isolated, rollback only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-functionality-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-database
+  cancel-in-progress: false
+jobs:
+  functionality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: ac7574a19f04850bca0501df3fb42d87d513a310
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Actual QA login, dashboard checks and rollback-only role lifecycle
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging/ui-version.txt
+          sha=8b43b82c2f14683036b943ff2798df47813dea98
+          test "$(curl -fsS "$url?v=$sha-start")" = "$sha"
+          status=0
+          node web/scripts/staging-functionality-qa.mjs || status=$?
+          test "$(curl -fsS "$url?v=$sha-end")" = "$sha"
+          exit "$status"
