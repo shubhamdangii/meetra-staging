@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: a269c3da04f8a272b51c45bc02273b07936feb63
+          ref: 22486ba6749abbd235f77dfdeaee5efb0f8f427c
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -25,11 +25,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-fund --no-audit
         working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Actual QA login, dashboard checks and rollback-only role lifecycle
+      - name: Exact temporary factor recovery and rollback-only verified booking
         env:
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
