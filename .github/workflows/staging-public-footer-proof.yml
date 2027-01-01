@@ -1,0 +1,85 @@
+name: Public live staging footer proof
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-public-footer-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-footer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 8b43b82c2f14683036b943ff2798df47813dea98
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Install browser test dependencies
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Wait for exact new staging site (no production)
+        run: |
+          base=https://shubhamdangii.github.io/meetra-staging
+          sha=8b43b82c2f14683036b943ff2798df47813dea98
+          for i in {1..90}; do
+            if [ "$(curl -fsS --max-time 10 "$base/ui-version.txt?proof=$sha-$i" || true)" = "$sha" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "Expected revision not published; cannot capture live footer."
+          exit 1
+      - name: Capture and verify only the public live footer (no account or DB writes)
+        working-directory: web
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-footer"
+          node --input-type=module <<'JS'
+          import {chromium} from '@playwright/test';
+          import assert from 'node:assert/strict';
+          import {join} from 'node:path';
+          const base='https://shubhamdangii.github.io/meetra-staging/';
+          const expected='8b43b82c2f14683036b943ff2798df47813dea98';
+          const browser=await chromium.launch();
+          try {
+            for(const [width,height,label] of [[390,844,'Mobile-390'],[1366,900,'Desktop-1366']]){
+              const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:width===390,hasTouch:width===390,reducedMotion:'reduce',serviceWorkers:'block'});
+              await context.route('**/*',route=>{
+                const request=route.request(), url=new URL(request.url());
+                const read=['GET','HEAD'].includes(request.method());
+                const stagingSite=url.origin===new URL(base).origin&&url.pathname.startsWith('/meetra-staging/');
+                const stagingPublicData=url.origin==='https://xzpujadspyhrtassekkd.supabase.co';
+                return read&&(stagingSite||stagingPublicData)?route.continue():route.abort();
+              });
+              const page=await context.newPage();
+              const checkRevision=async()=>{const r=await page.goto(base+'ui-version.txt?proof='+Date.now(),{waitUntil:'domcontentloaded'});assert.equal((await r.text()).trim(),expected,'Exact staging revision');};
+              await checkRevision();
+              await page.goto(base+'?footer-proof='+Date.now(),{waitUntil:'domcontentloaded'});
+              const footer=page.locator('footer.site-footer');
+              await footer.waitFor({state:'visible',timeout:30000});
+              await page.evaluate(()=>document.fonts.ready);
+              const wa=footer.getByRole('link',{name:'WhatsApp us',exact:true}), email=footer.getByRole('link',{name:'Email us',exact:true});
+              await wa.waitFor({state:'visible'});await email.waitFor({state:'visible'});
+              await footer.locator('img').first().evaluate(img=>img.decode().catch(()=>{}));
+              const result=await footer.evaluate(f=>{
+                const nav=f.querySelector('nav[aria-label="Contact Minglos"]');const [w,e]=nav.querySelectorAll('a');
+                const a=getComputedStyle(w),b=getComputedStyle(e);
+                return {wa:a.backgroundColor,email:b.backgroundColor,rounded:a.borderTopLeftRadius,emailRounded:b.borderTopLeftRadius,glass:a.backgroundImage!=='none'&&b.backgroundImage!=='none',pageFits:document.documentElement.scrollWidth<=innerWidth+1,viewport:innerWidth};
+              });
+              assert.equal(result.wa,'rgb(255, 210, 59)');assert.equal(result.email,'rgb(244, 249, 254)');assert.equal(result.rounded,'999px');assert.equal(result.emailRounded,'999px');assert.ok(result.glass&&result.pageFits);
+              await footer.screenshot({path:join(process.env.RUNNER_TEMP,'live-footer','Minglos-Live-Footer-'+label+'.png'),animations:'disabled',scale:'css',timeout:30000});
+              await checkRevision();
+              console.log('LIVE FOOTER PASS '+label+' '+JSON.stringify(result));
+              await context.close();
+            }
+          } finally {await browser.close();}
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-public-footer-proof
+          path: ${{ runner.temp }}/live-footer/*.png
+          if-no-files-found: error
