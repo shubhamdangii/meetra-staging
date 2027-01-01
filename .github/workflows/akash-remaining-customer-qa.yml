@@ -44,6 +44,7 @@ jobs:
         run: |
           test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
           test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          node -e 'fetch(process.env.NEXT_PUBLIC_SUPABASE_URL+"/auth/v1/settings",{headers:{apikey:process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}}).then(async r=>console.log("Staging Google availability",r.status,r.ok?(await r.json()).external?.google:"unknown","UI enabled",process.env.NEXT_PUBLIC_STAGING_GOOGLE_LOGIN==="true"))'
           npm run build
           grep -q STAGING out/index.html
           grep -q 'Disallow: /' out/robots.txt
