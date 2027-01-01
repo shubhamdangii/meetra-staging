@@ -63,6 +63,7 @@ jobs:
               const bar=h.getByRole('navigation',{name:'Main',exact:true});
               const link=label=>bar.getByRole('link',{name:label,exact:true});
               await expect(link('Plans')).toBeVisible();
+              await expect(bar).toHaveAttribute('data-glass-ready','',{timeout:20000});
               await p.evaluate(()=>document.fonts.ready);
               const width=await h.locator('.nav.wrap').evaluate(el=>el.offsetWidth);
               const verify=async label=>{
