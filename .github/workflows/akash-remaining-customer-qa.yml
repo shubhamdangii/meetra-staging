@@ -8,7 +8,7 @@ permissions:
   actions: read
 concurrency:
   group: akash-remaining-customer-isolated
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: cfb7c67a69f8b3f5b42281e98d0d54764f7520d5
+          ref: 8dbc8cc230b650fc7f49d8da008788b79dd87ead
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: cfb7c67a69f8b3f5b42281e98d0d54764f7520d5
+          ref: 8dbc8cc230b650fc7f49d8da008788b79dd87ead
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: cfb7c67a69f8b3f5b42281e98d0d54764f7520d5
+          ref: 8dbc8cc230b650fc7f49d8da008788b79dd87ead
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -168,7 +168,7 @@ jobs:
         run: |
           mkdir -p out "${RUNNER_TEMP}/landing-screenshots"
           tar -xf build-artifact/artifact.tar -C out
-          test "$(cat out/ui-version.txt)" = "cfb7c67a69f8b3f5b42281e98d0d54764f7520d5"
+          test "$(cat out/ui-version.txt)" = "8dbc8cc230b650fc7f49d8da008788b79dd87ead"
           npx playwright install --with-deps ${{ matrix.browser }}
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/landing-screenshots"
           node scripts/ui-ux-audit.mjs
@@ -185,7 +185,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: cfb7c67a69f8b3f5b42281e98d0d54764f7520d5
+          ref: 8dbc8cc230b650fc7f49d8da008788b79dd87ead
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
