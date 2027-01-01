@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 75ea3a5aac4d197d4ff0bf0d0b35c7b0638482b4
+          ref: 22b30cc078b6aea3e855c0754bf8f9f5fdc301e9
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -32,12 +32,29 @@ jobs:
           npm ci --no-fund --no-audit
           npm run typecheck
           npm run test:unit
+      - name: Check Google provider on the isolated staging Supabase project
+        id: staging-google
+        env:
+          STAGING_AUTH_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_AUTH_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          test "$STAGING_AUTH_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          enabled=false
+          if settings="$(curl --fail --silent --show-error --max-time 15 -H "apikey: $STAGING_AUTH_ANON_KEY" "$STAGING_AUTH_URL/auth/v1/settings")"; then
+            if jq -e '.external.google == true' <<<"$settings" >/dev/null; then
+              enabled=true
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" = false ]; then
+            echo "::notice::Google is not available on staging; the login page will offer a clear fallback."
+          fi
       - name: Build strictly isolated staging site
         working-directory: web
         env:
           NEXT_PUBLIC_APP_ENV: staging
           NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
-          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ vars.STAGING_GOOGLE_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ steps.staging-google.outputs.enabled }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
@@ -110,7 +127,7 @@ jobs:
       - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=75ea3a5aac4d197d4ff0bf0d0b35c7b0638482b4
+          sha=22b30cc078b6aea3e855c0754bf8f9f5fdc301e9
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               curl -fsS "$url/event/?v=$sha" | grep -q STAGING
@@ -129,7 +146,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 75ea3a5aac4d197d4ff0bf0d0b35c7b0638482b4
+          ref: 22b30cc078b6aea3e855c0754bf8f9f5fdc301e9
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -205,7 +222,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 75ea3a5aac4d197d4ff0bf0d0b35c7b0638482b4
+          ref: 22b30cc078b6aea3e855c0754bf8f9f5fdc301e9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -224,6 +241,8 @@ jobs:
         env:
           NEXT_PUBLIC_BASE_PATH: /meetra-staging
           UI_AUDIT_SERVE: '1'
+          UI_AUDIT_EXPECT_WHATSAPP: '1'
+          UI_AUDIT_EXPECT_GOOGLE: '1'
         run: |
           mkdir -p out "${RUNNER_TEMP}/landing-screenshots"
           tar -xf build-artifact/artifact.tar -C out
@@ -248,7 +267,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 75ea3a5aac4d197d4ff0bf0d0b35c7b0638482b4
+          ref: 22b30cc078b6aea3e855c0754bf8f9f5fdc301e9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
