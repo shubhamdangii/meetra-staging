@@ -1,0 +1,101 @@
+name: Akash remaining customer public read-only smoke
+on:
+  push:
+    branches: [qa/akash-remaining-customer-20270101]
+    paths: ['.github/workflows/akash-remaining-customer-public.yml']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 313e21737f53f76e00e0a03c2b80bb1f4fb340d3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - name: Verify public exact revision on actual phone profiles and desktop
+        working-directory: web
+        env:
+          ENGINE: ${{ matrix.engine }}
+          SOURCE: 313e21737f53f76e00e0a03c2b80bb1f4fb340d3
+        run: |
+          npx playwright install --with-deps "$ENGINE"
+          mkdir -p "$RUNNER_TEMP/public-screenshots"
+          node --input-type=module <<'JS'
+          import { chromium, webkit, devices, expect } from '@playwright/test';
+          import assert from 'node:assert/strict';
+          const base='https://shubhamdangii.github.io/meetra-staging/';
+          const revision=async()=> (await (await fetch(base+'ui-version.txt?v='+Date.now())).text()).trim();
+          // Read-only wait for the separately gated normal staging release.
+          let matched=false;
+          for(let attempt=0;attempt<60;attempt++){
+            let current='';try{current=await revision()}catch{}
+            if(current===process.env.SOURCE){matched=true;break}
+            console.log('Waiting for the exact staging revision, attempt '+(attempt+1));
+            await new Promise(resolve=>setTimeout(resolve,15000));
+          }
+          assert.ok(matched,'Exact staging release was not published within 15 minutes');
+          assert.equal(await revision(),process.env.SOURCE);
+          const engine=process.env.ENGINE;
+          const browser=await (engine==='webkit'?webkit:chromium).launch();
+          const model=engine==='webkit'?'iPhone 13':'Pixel 7';
+          const errors=[];
+          for(const [name,opts] of [[model,devices[model]],['desktop',{viewport:{width:1366,height:900}}]]){
+            const ctx=await browser.newContext({...opts,serviceWorkers:'block',reducedMotion:'reduce'});
+            for(const path of ['games/','login/','hosts/','past/','meetups/','play/','santa/','guides/','about/','partners/','privacy/']){
+              const page=await ctx.newPage();
+              page.on('pageerror',e=>errors.push(name+' '+path+': '+e.message));
+              const response=await page.goto(base+path,{waitUntil:'domcontentloaded'});
+              assert.ok(response?.ok(),path);
+              await expect(page.locator('#main')).toBeVisible();
+              await page.evaluate(()=>document.fonts.ready);
+              await expect(page.locator('header.site-header')).toHaveAttribute('data-customer-theme',path.split('/')[0]);
+              await expect(page.locator('header.site-header')).toHaveCSS('background-image',/linear-gradient/);
+              const s=await page.locator('#main').evaluate(e=>({ink:getComputedStyle(e).getPropertyValue('--ink').trim(),font:getComputedStyle(e).fontFamily,overflow:document.documentElement.scrollWidth>innerWidth+1}));
+              assert.equal(s.ink,'#153457',path);assert.match(s.font,/Urbanist/);assert.equal(s.overflow,false,path);
+              if(path==='games/'){
+                await expect(page.getByRole('link',{name:/Create or join an online room/})).toHaveCSS('background-color','rgb(35, 74, 133)');
+                const city=page.locator('header .city-btn');
+                if(name===model){
+                  const native=await page.evaluate(()=>({width:innerWidth,dpr:devicePixelRatio,ua:navigator.userAgent,touch:navigator.maxTouchPoints,coarse:matchMedia('(pointer:coarse)').matches,hover:matchMedia('(hover:hover)').matches}));
+                  assert.equal(native.width,opts.viewport.width);assert.equal(native.dpr,opts.deviceScaleFactor);assert.equal(native.ua,opts.userAgent);
+                  assert.ok(native.coarse&&!native.hover);if(engine==='chromium')assert.ok(native.touch>0);
+                  await page.evaluate(()=>{window.__tap=[];for(const type of ['touchstart','touchend'])document.addEventListener(type,e=>window.__tap.push({type:e.type,trusted:e.isTrusted}),{capture:true,passive:true});});
+                  await city.tap();
+                  const taps=await page.evaluate(()=>window.__tap);assert.ok(taps.some(e=>e.type==='touchstart'&&e.trusted)&&taps.some(e=>e.type==='touchend'&&e.trusted));
+                }else await city.click();
+                const picker=page.getByRole('dialog',{name:'Choose your city'});
+                await expect(picker).toBeVisible();
+                await expect(picker.locator('.mg-city-done')).toHaveCSS('background-color','rgb(35, 74, 133)');
+                await picker.getByRole('button',{name:'Close city selector'}).click();
+                await expect(picker).toHaveCount(0);
+              }
+              await page.screenshot({path:process.env.RUNNER_TEMP+'/public-screenshots/'+name.replace(/ /g,'-')+'-'+path.replace(/[^a-z]/g,'')+'.png',animations:'disabled'});
+              console.log('PASS | '+engine+' | '+name+' | '+path);
+              await page.close();
+            }
+            await ctx.close();
+          }
+          await browser.close();
+          assert.equal(await revision(),process.env.SOURCE);
+          assert.deepEqual(errors,[]);
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-customer-${{ matrix.engine }}-screenshots
+          path: ${{ runner.temp }}/public-screenshots
+          if-no-files-found: ignore
