@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 5be8853c411f75d7df2a2b696b48e2e474a5fe12
+          ref: fa68c589621d074cc5ad808a83dcfe57b125f44a
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 5be8853c411f75d7df2a2b696b48e2e474a5fe12
+          ref: fa68c589621d074cc5ad808a83dcfe57b125f44a
           persist-credentials: false
       - name: Match the event reference in isolated staging data
         run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 5be8853c411f75d7df2a2b696b48e2e474a5fe12
+          ref: fa68c589621d074cc5ad808a83dcfe57b125f44a
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -168,7 +168,7 @@ jobs:
         run: |
           mkdir -p out "${RUNNER_TEMP}/landing-screenshots"
           tar -xf build-artifact/artifact.tar -C out
-          test "$(cat out/ui-version.txt)" = "5be8853c411f75d7df2a2b696b48e2e474a5fe12"
+          test "$(cat out/ui-version.txt)" = "fa68c589621d074cc5ad808a83dcfe57b125f44a"
           npx playwright install --with-deps ${{ matrix.browser }}
           export UI_AUDIT_SCREENSHOT_DIR="${RUNNER_TEMP}/landing-screenshots"
           node scripts/ui-ux-audit.mjs
@@ -185,7 +185,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shubhamdangii/meetra
-          ref: 5be8853c411f75d7df2a2b696b48e2e474a5fe12
+          ref: fa68c589621d074cc5ad808a83dcfe57b125f44a
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
