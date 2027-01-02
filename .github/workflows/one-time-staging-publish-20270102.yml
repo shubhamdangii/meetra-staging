@@ -1,0 +1,55 @@
+name: One-time staging publish (approved fast path)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/one-time-staging-publish-20270102.yml']
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: staging-pages
+  cancel-in-progress: true
+jobs:
+  publish-existing-staging-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Reuse exact successful staging build artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: shubhamdangii/meetra-staging
+          run-id: 53274482642
+          name: github-pages
+          path: downloaded-build
+      - name: Confirm artifact identity and staging isolation
+        run: |
+          mkdir staging-export
+          tar -xf downloaded-build/artifact.tar -C staging-export
+          test "$(cat staging-export/ui-version.txt)" = "b8de1bda9d7d050cecd25bd506570823306c5530"
+          grep -q STAGING staging-export/index.html
+          grep -q 'Disallow: /' staging-export/robots.txt
+          test -s staging-export/design/ui-version.txt
+          test -s staging-export/design1/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: staging-export
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify published source revision
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          sha=b8de1bda9d7d050cecd25bd506570823306c5530
+          for i in {1..15}; do
+            if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
+              echo "Staging published exact build $sha"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
