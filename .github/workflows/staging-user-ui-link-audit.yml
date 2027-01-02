@@ -1,0 +1,46 @@
+name: Customer UI and link audit (read-only staging)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-user-ui-link-audit.yml']
+permissions:
+  contents: read
+concurrency:
+  group: staging-user-ui-link-audit
+  cancel-in-progress: false
+jobs:
+  user-ui-links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 29382a9cd2997e11cde1be2b884377ec86ce8148
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm ci --no-fund --no-audit
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Download official Supabase CA
+        run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
+      - name: Read-only guest and signed-in user UI and internal link inventory
+        working-directory: web
+        env:
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
+          EXPECTED_PUBLISHED_SOURCE: 4d9443a4f380563534802c084fa007a2ec528c97
+        run: node scripts/staging-user-ui-link-audit.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: customer-ui-link-audit
+          path: web/user-ui-audit-artifacts
+          retention-days: 1
+          if-no-files-found: warn
