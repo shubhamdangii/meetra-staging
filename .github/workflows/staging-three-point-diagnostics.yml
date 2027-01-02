@@ -1,4 +1,4 @@
-name: Staging booking and contact diagnostics
+name: Staging approved city rule and email guard verification
 on:
   push:
     branches: [main]
@@ -27,76 +27,74 @@ jobs:
         working-directory: web
       - name: Download official Supabase CA
         run: curl --fail --silent --show-error --proto =https https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$RUNNER_TEMP/supabase-ca.crt"
-      - name: Targeted staging checks (no durable changes, no OTP sent)
+      - name: Apply exact approved rule only if needed, verify email guard
         working-directory: web
         env:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/supabase-ca.crt
           STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
-          STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
           STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
         run: |
           node --input-type=module <<'JS'
           import pg from 'pg';
+          import fs from 'node:fs';
           import assert from 'node:assert/strict';
           const ref='xzpujadspyhrtassekkd';
-          const api='https://'+ref+'.supabase.co';
-          assert.equal(process.env.STAGING_SUPABASE_URL,api,'Wrong project');
-          assert.ok(process.env.STAGING_DB_PASSWORD,'Staging credential absent');
+          assert.equal(process.env.STAGING_SUPABASE_URL,'https://'+ref+'.supabase.co');
+          assert.ok(process.env.STAGING_DB_PASSWORD);
           const db=new pg.Client({host:'aws-1-ap-northeast-1.pooler.supabase.com',port:5432,user:'postgres.'+ref,database:'postgres',password:process.env.STAGING_DB_PASSWORD,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:20000});
           const q=async(s,p=[]) => (await db.query(s,p)).rows;
           const one=async(s,p=[]) => (await q(s,p))[0];
           const report=(label,data)=>console.log('CHECK '+label+' '+JSON.stringify(data));
-          const fn=async(signature)=>(await one('select to_regprocedure($1) is not null as present',[signature])).present;
-          const role=async(who,callback)=>{
-            await q("select set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",[who.auth_id,JSON.stringify({sub:who.auth_id,role:'authenticated',email:who.email,aal:'aal1'})]);
-            await q('set local role authenticated');
-            const result=await callback();
-            await q('reset role');
-            return result;
-          };
-          async function main(){
-          try {
-            await db.connect();
-            assert.ok((await one("select to_regclass('staging_provisioning.applied') is not null ok")).ok,'Isolated ledger absent');
-            const settings=await fetch(api+'/auth/v1/settings',{headers:{apikey:process.env.STAGING_SUPABASE_ANON_KEY}});
-            const auth= settings.ok ? await settings.json():{};
-            report('OTP provider', {http:settings.status,phoneEnabled:auth.external?.phone===true, emailEnabled:auth.external?.email===true, phoneAutoconfirm:auth.phone_autoconfirm===true,emailAutoconfirm:auth.mailer_autoconfirm===true,frontendFlag:process.env.STAGING_WHATSAPP_LOGIN==='true'});
-            report('OTP delivery guard', {exists:await fn('public.renflair_reserve_otp_delivery(text,text)'), emailBookingGuard:await fn('private.guard_booking_contact()')});
-            report('Booking trigger state', await q("select tgname,tgenabled from pg_trigger where tgrelid='public.plan_requests'::regclass and not tgisinternal and tgname in ('a0_cross_city_booking_guard','zz_booking_contact','event_verified_approval','event_verified_request') order by tgname"));
-            const cityFn=await fn('private.cross_city_booking_allowed(text,text,timestamptz,timestamptz)');
-            report('City restriction',cityFn?await one("select private.cross_city_booking_allowed('bhilwara','ahmedabad',now()+interval '1 hour',now()) near_city,private.cross_city_booking_allowed('bhilwara','ahmedabad',now()+interval '8 days',now()) far_city,private.cross_city_booking_allowed('ahmedabad','ahmedabad',now()+interval '1 hour',now()) same_city"):{helperMissing:true});
-            const rfn='public.review_event_seat_request(bigint,text,text,integer,text,text)';
-            const exists=await fn(rfn);
-            const hostFn=await fn('public.host_review_seat_request(bigint,text,text,integer,text)');
-            const bounded=exists?(await one("select pg_get_functiondef(to_regprocedure($1)) ~ 'end if;[[:space:]]*-- RETURN QUERY[^[:cntrl:]]*[[:space:]]*return;' single_result_fix",[rfn])).single_result_fix:false;
-            report('Host review RPC',{exists,hostFn,singleResultFix:bounded,authenticatedCanCall:exists?(await one("select has_function_privilege('authenticated',$1,'execute') ok",[rfn])).ok:false});
-            if(await fn('private.event_ready(public.custom_plans)')){
-              report('Pending assigned bookings',await one("select count(*)::int total, count(*) filter(where private.event_ready(p))::int ready_events, count(*) filter(where not private.event_ready(p))::int not_ready_events from public.plan_requests r join public.custom_plans p on p.plan_ref=r.plan_ref where r.status='pending' and p.host_id is not null and p.status='approved' and p.is_active and p.deleted_at is null and now()<least(coalesce(p.booking_closes_at,p.starts_at),p.starts_at)"));
-            }
-            if(!exists||!hostFn){report('Host rollback probe',{status:'blocked_missing_rpc'});return;}
-            await q('begin');
-            await q("set local lock_timeout='5s'; set local statement_timeout='25s'");
-            const user=await one("select a.id auth_id,a.email,u.id member_id from auth.users a join public.users u on u.auth_id=a.id where a.email='qa-u@example.invalid' and not u.is_banned");
-            const host=await one("select a.id auth_id,a.email,u.id member_id,h.id host_id from auth.users a join public.users u on u.auth_id=a.id join public.host_profiles h on h.user_id=u.id where a.email='qa-h@example.invalid' and not u.is_banned and h.status='active' and h.deleted_at is null");
-            if(!user||!host){report('Host rollback probe',{status:'blocked_missing_existing_QA_accounts'});return;}
-            const existing=await one("select r.id,r.plan_ref,r.party_size from public.plan_requests r join public.custom_plans p on p.plan_ref=r.plan_ref where r.user_id=$1 and p.host_id=$2 and r.status='pending' and r.auto_closed_at is null and p.status='approved' and p.is_active and p.deleted_at is null and now()<least(coalesce(p.booking_closes_at,p.starts_at),p.starts_at) and private.event_ready(p) and p.seats-private.confirmed_event_seats(p.plan_ref)>=r.party_size limit 1",[user.member_id,host.host_id]);
-            let request=existing;
-            if(!request){
-              const event=await one("select p.plan_ref from public.custom_plans p where p.host_id=$1 and p.status='approved' and p.is_active and p.deleted_at is null and now()<least(coalesce(p.booking_closes_at,p.starts_at),p.starts_at) and private.event_ready(p) and p.seats-private.confirmed_event_seats(p.plan_ref)>=1 and not exists(select 1 from public.plan_requests r where r.plan_ref=p.plan_ref and r.user_id=$2) order by p.starts_at limit 1",[host.host_id,user.member_id]);
-              if(!event){report('Host rollback probe',{status:'blocked_no_eligible_existing_QA_host_event'});return;}
-              // Existing isolated QA member only. All changes, notifications and holds roll back.
-              request=await role(user,()=>one("insert into public.plan_requests(plan_ref,party_size,icebreaker,status) values($1,1,'Q: What sort of events do you enjoy?'||chr(10)||'A: Meeting new people.','pending') returning id,plan_ref,party_size",[event.plan_ref]));
-            }
-            if(!request){report('Host rollback probe',{status:'blocked_no_request'});return;}
-            const answer=await role(host,()=>q("select outcome,available_seats from public.review_event_seat_request($1::bigint,$2,'pending',$3,'approved',null)",[request.id,request.plan_ref,request.party_size]));
-            const actual=await one("select status from public.plan_requests where id=$1",[request.id]);
-            report('Host rollback probe',{status:answer.length===1&&answer[0].outcome==='approved'&&actual.status==='approved'?'passed':'failed',rows:answer.length,outcome:answer.map(a=>a.outcome),storedStatus:actual.status});
-          } catch (e) {
-            // Do not print database details, payloads or credentials.
-            report('Diagnostic error',{code:e.code||e.name,category:/Verify host|meeting details|venue/i.test(e.message)?'event_not_ready':/email|WhatsApp|phone/i.test(e.message)?'contact_guard':/city|7 days/i.test(e.message)?'cross_city_guard':/assigned host|event team/i.test(e.message)?'host_permission':'other'});
-            process.exitCode=1;
-          } finally {await q('rollback').catch(()=>{});await db.end();}
+          const signature='private.cross_city_booking_allowed(text,text,timestamptz,timestamptz)';
+          async function main() {
+            try {
+              await db.connect();
+              assert.ok((await one("select to_regclass('staging_provisioning.applied') is not null ok")).ok,'Staging ledger missing');
+              const file='../docs/allow-all-city-bookings-20270102.sql';
+              const sql=fs.readFileSync(file,'utf8');
+              const expected=sql.split('$$')[1].replace(/\s+/g,'').toLowerCase();
+              const existing=await one("select prosrc,provolatile,prosecdef,proconfig from pg_proc where oid=to_regprocedure($1)",[signature]);
+              assert.ok(existing,'City helper must already exist');
+              const equivalent=existing.prosrc.replace(/\s+/g,'').toLowerCase()===expected && existing.provolatile==='i' && !existing.prosecdef && existing.proconfig?.includes('search_path=""');
+              if(!equivalent){
+                await q(sql);
+                report('Approved exact SQL',{applied:true});
+              }else{
+                report('Approved exact SQL',{applied:false,alreadyExact:true});
+              }
+              const result=await one("select private.cross_city_booking_allowed('bhilwara','ahmedabad',now()+interval '1 hour',now()) near_city,private.cross_city_booking_allowed('bhilwara','ahmedabad',now()+interval '8 days',now()) far_city,private.cross_city_booking_allowed('ahmedabad','ahmedabad',now()+interval '1 hour',now()) same_city,not private.cross_city_booking_allowed(null,'ahmedabad',now(),now()) no_profile_rejected,not private.cross_city_booking_allowed('  ','ahmedabad',now(),now()) empty_profile_rejected,not private.cross_city_booking_allowed('bhilwara','ahmedabad',null,now()) missing_event_rejected");
+              assert.ok(Object.values(result).every(Boolean),'Cross-city verification failed');
+              report('City guards',result);
+              assert.ok((await one("select exists(select 1 from pg_trigger where tgrelid='public.plan_requests'::regclass and tgname='a0_cross_city_booking_guard' and tgenabled='O') ok")).ok);
+              assert.equal((await one("select has_function_privilege('authenticated',$1,'EXECUTE') ok",[signature])).ok,false);
+              await q('begin');
+              await q("set local lock_timeout='5s'; set local statement_timeout='25s'");
+              const u=await one("select a.id auth_id,a.email,u.id member_id from auth.users a join public.users u on u.auth_id=a.id where a.email='qa-u@example.invalid' and not u.is_banned");
+              const h=await one("select h.id host_id from auth.users a join public.users u on u.auth_id=a.id join public.host_profiles h on h.user_id=u.id where a.email='qa-h@example.invalid' and not u.is_banned and h.status='active' and h.deleted_at is null");
+              if(!u||!h){report('Unverified email booking denial',{status:'blocked_missing_QA'});return;}
+              const event=await one("select p.plan_ref from public.custom_plans p where p.host_id=$1 and p.status='approved' and p.is_active and p.deleted_at is null and now()<least(coalesce(p.booking_closes_at,p.starts_at),p.starts_at) and private.event_ready(p) and p.seats-private.confirmed_event_seats(p.plan_ref)>=1 and not exists(select 1 from public.plan_requests r where r.plan_ref=p.plan_ref and r.user_id=$2) order by p.starts_at limit 1",[h.host_id,u.member_id]);
+              if(!event){report('Unverified email booking denial',{status:'blocked_missing_eligible_QA_event'});return;}
+              const before=await one("select email_verified_at is not null verified,phone ~ '^\\+91[6-9][0-9]{9}$' phone_valid from public.user_private where user_id=$1",[u.member_id]);
+              if(!before?.verified||!before?.phone_valid){report('Unverified email booking denial',{status:'blocked_fixture_contact_incomplete'});return;}
+              // Only the designated isolated fixture, within a transaction; always rollback.
+              await q("update public.user_private set email_verified_at=null where user_id=$1",[u.member_id]);
+              const nowUnverified=await one("select email_verified_at is null unverified,phone ~ '^\\+91[6-9][0-9]{9}$' phone_valid from public.user_private where user_id=$1",[u.member_id]);
+              if(!nowUnverified?.unverified||!nowUnverified.phone_valid){report('Unverified email booking denial',{status:'blocked_fixture_guard_resynced'});return;}
+              await q("select set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",[u.auth_id,JSON.stringify({sub:u.auth_id,role:'authenticated',email:u.email,aal:'aal1'})]);
+              await q('set local role authenticated');
+              await q('savepoint email_probe');
+              let blocked=false;
+              try {
+                await q("insert into public.plan_requests(plan_ref,party_size,icebreaker,status) values($1,1,'Q: What sort of events do you enjoy?'||chr(10)||'A: Meeting new people.','pending') returning id",[event.plan_ref]);
+              } catch(e){blocked=e.code==='23514'&&/verify your email/i.test(e.message);}
+              await q('rollback to savepoint email_probe');
+              await q('reset role');
+              report('Unverified email booking denial',{status:blocked?'passed':'failed'});
+              assert.ok(blocked,'Unverified email booking denial was not demonstrated');
+            } catch(e){
+              report('Verification error',{code:e.code||e.name, category:/email/i.test(e.message)?'email_probe':/city/i.test(e.message)?'city_probe':'other'});
+              process.exitCode=1;
+            } finally { await q('rollback').catch(()=>{}); await db.end();}
           }
           await main();
           JS
