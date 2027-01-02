@@ -1,53 +1,135 @@
-name: One-time staging publish (approved fast path)
+name: One-time staging publish (approved direct build)
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/one-time-staging-publish-20270102.yml']
 permissions:
   contents: read
-  actions: read
   pages: write
   id-token: write
 concurrency:
   group: staging-pages
   cancel-in-progress: true
 jobs:
-  publish-existing-staging-build:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shubhamdangii/meetra
+          ref: 6963aa64f56df5930b4f29d621c0d970300f7a43
+          persist-credentials: false
+      - name: Match the event reference in isolated staging data
+        run: git grep -lz 'x1139-bhilwara-20261226' -- web/src web/tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install source for direct staging build
+        working-directory: web
+        run: npm ci --no-fund --no-audit
+      - name: Check Google provider on the isolated staging Supabase project
+        id: staging-google
+        env:
+          STAGING_AUTH_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_AUTH_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          test "$STAGING_AUTH_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          enabled=false
+          if settings="$(curl --fail --silent --show-error --max-time 15 -H "apikey: $STAGING_AUTH_ANON_KEY" "$STAGING_AUTH_URL/auth/v1/settings")"; then
+            if jq -e '.external.google == true' <<<"$settings" >/dev/null; then
+              enabled=true
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" = false ]; then
+            echo "::notice::Google is not available on staging; the login page will offer a clear fallback."
+          fi
+      - name: Build strictly isolated staging site
+        working-directory: web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: ${{ vars.STAGING_WHATSAPP_LOGIN }}
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: ${{ steps.staging-google.outputs.enabled }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging
+        run: |
+          test "$NEXT_PUBLIC_SUPABASE_URL" = 'https://xzpujadspyhrtassekkd.supabase.co'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm run build
+          grep -q STAGING out/index.html
+          grep -q 'Disallow: /' out/robots.txt
+          test -s out/images/events/bollytech-bhilwara-20261226/cover.webp
+          node scripts/search-export-audit.mjs out staging
+          test ! -e out/youpi && test ! -e out/youpi-checkout.js && test ! -e out/youpi-frame.html
+          git rev-parse HEAD > out/ui-version.txt
+      # Pages replaces the entire site. Carry forward the existing isolated previews.
+      - uses: actions/checkout@v4
+        with:
+          path: staging-host
+          persist-credentials: false
+          sparse-checkout: design1
+      - name: Read the pinned preview source using the existing public repository
+        timeout-minutes: 3
+        run: |
+          revision=96203b05023fdb4e27ec708177cb9f61a416f76e
+          git fetch --no-tags --depth=1 origin "$revision"
+          git worktree add --detach existing-design "$revision"
+          test "$(git -C existing-design rev-parse HEAD)" = "$revision"
+      - name: Preserve the separately pinned design and original QA assets
+        working-directory: existing-design/web
+        env:
+          NEXT_PUBLIC_APP_ENV: staging
+          NEXT_PUBLIC_STAGING_WHATSAPP_LOGIN: 'false'
+          NEXT_PUBLIC_STAGING_GOOGLE_LOGIN: 'false'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://shubhamdangii.github.io/meetra-staging/design
+          NEXT_PUBLIC_BASE_PATH: /meetra-staging/design
+          NEXT_PUBLIC_DESIGN_VARIANT: 'true'
+        run: |
+          url=https://shubhamdangii.github.io/meetra-staging
+          test "$(curl -fsS --retry 3 "$url/design/ui-version.txt")" = "$(git rev-parse HEAD)"
+          git grep -lz 'x1139-bhilwara-20261226' -- src tests | xargs -0 -r sed -i 's/x1139-bhilwara-20261226/x1221-bhilwara-20261226/g'
+          npm ci --no-fund --no-audit
+          npm run build
+          git rev-parse HEAD > out/ui-version.txt
+          grep -q design-theme out/index.html
+          mv out ../../web/out/design
+          cd ../../web/out
+          mkdir design1
+          cp ../../staging-host/design1/{index.html,ring.css,ring.js,react-bits.txt} design1/
+          for file in qa-attendee-preview.js qa-attendee-portraits.json qa-attendee-mobile-preview.png; do
+            curl -fsS --retry 3 "$url/$file" -o "$file"
+          done
+          node --check qa-attendee-preview.js
+          sed -i 's#</body>#<script src="/meetra-staging/qa-attendee-preview.js" defer></script></body>#' event/index.html
+          grep -q 'qa-attendee-preview.js' event/index.html
+          grep -q 'plan-stage' index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/out
+  deploy:
+    needs: [build]
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Reuse exact successful staging build artifact
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          repository: shubhamdangii/meetra-staging
-          run-id: 53275588219
-          name: github-pages
-          path: downloaded-build
-      - name: Confirm artifact identity and staging isolation
-        run: |
-          mkdir staging-export
-          tar -xf downloaded-build/artifact.tar -C staging-export
-          test "$(cat staging-export/ui-version.txt)" = "3a7eba083fe3891ccf5d22945b0660991c902efe"
-          grep -q STAGING staging-export/index.html
-          grep -q 'Disallow: /' staging-export/robots.txt
-          test -s staging-export/design/ui-version.txt
-          test -s staging-export/design1/index.html
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: staging-export
       - id: deployment
         uses: actions/deploy-pages@v4
-      - name: Verify published source revision
+      - name: Verify exact published staging revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=3a7eba083fe3891ccf5d22945b0660991c902efe
+          sha=6963aa64f56df5930b4f29d621c0d970300f7a43
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
-              echo "Staging published exact build $sha"
+              curl -fsS "$url/event/?v=$sha" | grep -q STAGING
+              curl -fsS "$url/images/events/bollytech-bhilwara-20261226/cover.webp" -o /tmp/bollytech.webp
+              test -s /tmp/bollytech.webp
               exit 0
             fi
             sleep 5
