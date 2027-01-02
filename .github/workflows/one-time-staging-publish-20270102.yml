@@ -24,14 +24,14 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: shubhamdangii/meetra-staging
-          run-id: 53274482642
+          run-id: 53275588219
           name: github-pages
           path: downloaded-build
       - name: Confirm artifact identity and staging isolation
         run: |
           mkdir staging-export
           tar -xf downloaded-build/artifact.tar -C staging-export
-          test "$(cat staging-export/ui-version.txt)" = "b8de1bda9d7d050cecd25bd506570823306c5530"
+          test "$(cat staging-export/ui-version.txt)" = "3a7eba083fe3891ccf5d22945b0660991c902efe"
           grep -q STAGING staging-export/index.html
           grep -q 'Disallow: /' staging-export/robots.txt
           test -s staging-export/design/ui-version.txt
@@ -44,7 +44,7 @@ jobs:
       - name: Verify published source revision
         run: |
           url=https://shubhamdangii.github.io/meetra-staging
-          sha=b8de1bda9d7d050cecd25bd506570823306c5530
+          sha=3a7eba083fe3891ccf5d22945b0660991c902efe
           for i in {1..15}; do
             if [ "$(curl -fsS "$url/ui-version.txt?v=$sha-$i")" = "$sha" ]; then
               echo "Staging published exact build $sha"
