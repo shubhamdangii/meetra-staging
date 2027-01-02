@@ -1,0 +1,49 @@
+name: Razorpay staging availability (read-only)
+on:
+  push:
+    branches: ['akash/razorpay-staging-readonly-20270102']
+    paths: ['.github/workflows/razorpay-staging-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  availability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Verify exact staging test checkout without creating an order
+        env:
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_ANON: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          QA_PASSWORD: ${{ secrets.STAGING_FOUR_QA_PASSWORD }}
+        run: |
+          node --input-type=module <<'JS'
+          const url = process.env.STAGING_URL, anon = process.env.STAGING_ANON;
+          if (url !== 'https://xzpujadspyhrtassekkd.supabase.co' || !anon || !process.env.QA_PASSWORD) {
+            console.log('STAGING_CONFIGURATION_UNAVAILABLE'); process.exit(1);
+          }
+          const login = await fetch(url+'/auth/v1/token?grant_type=password', {
+            method:'POST',headers:{apikey:anon,'content-type':'application/json'},
+            body:JSON.stringify({email:'qa-u@example.invalid',password:process.env.QA_PASSWORD}),
+            signal:AbortSignal.timeout(20000)
+          });
+          console.log('QA_LOGIN_HTTP='+login.status);
+          if (!login.ok) process.exit(1);
+          const session = await login.json();
+          async function availability(ref) {
+            const response=await fetch(url+'/functions/v1/payments',{
+              method:'POST',headers:{apikey:anon,authorization:'Bearer '+session.access_token,'content-type':'application/json'},
+              body:JSON.stringify({action:'test-availability',plan_ref:ref}),signal:AbortSignal.timeout(20000)
+            });
+            let data;
+            try{data=await response.json()}catch{}
+            return {status:response.status,available:data?.available===true,notConfigured:response.status===503,missing:response.status===404};
+          }
+          const qa=await availability('x1368-ahmedabad-20270109');
+          const unrelated=await availability('qa-readonly-unrelated-event');
+          console.log('QA_TEST_AVAILABILITY '+JSON.stringify(qa));
+          console.log('UNRELATED_EVENT_AVAILABILITY '+JSON.stringify(unrelated));
+          if(qa.status!==200||!qa.available||unrelated.status!==200||unrelated.available)process.exitCode=1;
+          JS
